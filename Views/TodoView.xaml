@@ -1,0 +1,445 @@
+<UserControl x:Class="PillNotch.Views.TodoView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- Rounded Checkbox for To-Do Items -->
+        <Style x:Key="TodoCheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Width" Value="15"/>
+            <Setter Property="Height" Value="15"/>
+            <Setter Property="Margin" Value="0,0,7,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Box"
+                                Width="14"
+                                Height="14"
+                                CornerRadius="4.5"
+                                Background="#10FFFFFF"
+                                BorderBrush="#3EFFFFFF"
+                                BorderThickness="1.2">
+                            <Path x:Name="CheckGlyph"
+                                  Data="M 2.5,6.2 L 5.0,8.7 L 9.8,3.4"
+                                  Stroke="#FFFFFF"
+                                  StrokeThickness="1.65"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Stretch="Uniform"
+                                  Width="9"
+                                  Height="9"
+                                  Visibility="Collapsed"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#60A5FA"/>
+                                <Setter TargetName="Box" Property="Background" Value="#2460A5FA"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#34D399"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#34D399"/>
+                                <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Focus-Aware Quick-Add Input Pill Border -->
+        <Style x:Key="TodoInputBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="#12FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#20FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Style.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="Background" Value="#18FFFFFF"/>
+                    <Setter Property="BorderBrush" Value="#7060A5FA"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Compact Plus Button Inside Input Pill -->
+        <Style x:Key="TodoAddButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Background" Value="#14FFFFFF"/>
+            <Setter Property="Foreground" Value="#88FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="AddBg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5.5">
+                            <Path x:Name="PlusIcon"
+                                  Data="M 4,1 V 7 M 1,4 H 7"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Width="8"
+                                  Height="8"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Tag" Value="HasText">
+                                <Setter Property="Background" Value="#3060A5FA"/>
+                                <Setter Property="Foreground" Value="#93C5FD"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="AddBg" Property="Background" Value="#4860A5FA"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="AddBg" Property="Background" Value="#6060A5FA"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Small Row Action Icon Button -->
+        <Style x:Key="TodoRowActionButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#88FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ActionBg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ActionBg" Property="Background" Value="#24FFFFFF"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Small Row Delete Icon Button with Soft Red Hover -->
+        <Style x:Key="TodoRowDeleteButtonStyle" TargetType="Button" BasedOn="{StaticResource TodoRowActionButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="DelBg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4">
+                            <Path x:Name="DelIcon"
+                                  Data="M 1.5,1.5 L 6.5,6.5 M 6.5,1.5 L 1.5,6.5"
+                                  Stroke="#88FFFFFF"
+                                  StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Width="8"
+                                  Height="8"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="DelBg" Property="Background" Value="#30EF4444"/>
+                                <Setter TargetName="DelIcon" Property="Stroke" Value="#FCA5A5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Contextual Clear Completed Button -->
+        <Style x:Key="TodoClearButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Padding" Value="7,0"/>
+            <Setter Property="Background" Value="#14FFFFFF"/>
+            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="8"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ClearBg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ClearBg" Property="Background" Value="#2CEF4444"/>
+                                <Setter Property="Foreground" Value="#FCA5A5"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ClearBg" Property="Background" Value="#40EF4444"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid VerticalAlignment="Center" MaxHeight="94">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Unified Minimalist Quick-Add Pill -->
+        <Border Grid.Row="0"
+                Style="{StaticResource TodoInputBorderStyle}"
+                Height="22"
+                Padding="8,0,3,0"
+                Margin="0,0,0,4">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="AddPlaceholderText"
+                           Grid.Column="0"
+                           Text="Tambah tugas baru..."
+                           Foreground="#5EFFFFFF"
+                           FontSize="9"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False"/>
+
+                <TextBox x:Name="NewTodoTextBox"
+                         Grid.Column="0"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="#F9FAFB"
+                         CaretBrush="#60A5FA"
+                         SelectionBrush="#4560A5FA"
+                         FontSize="9.5"
+                         VerticalContentAlignment="Center"
+                         Padding="0,0,4,0"
+                         TextChanged="NewTodoTextBox_TextChanged"
+                         PreviewKeyDown="NewTodoTextBox_PreviewKeyDown"/>
+
+                <Button x:Name="AddTodoButton"
+                        Grid.Column="1"
+                        Style="{StaticResource TodoAddButtonStyle}"
+                        VerticalAlignment="Center"
+                        ToolTip="Tambah tugas baru (Enter)"
+                        Click="AddTodoButton_Click"/>
+            </Grid>
+        </Border>
+
+        <!-- Row 1: Task Container (Empty State or Scrollable List) -->
+        <Border Grid.Row="1"
+                Background="#09FFFFFF"
+                BorderBrush="#14FFFFFF"
+                BorderThickness="1"
+                CornerRadius="9"
+                Padding="4,3"
+                MinHeight="46">
+            <Grid>
+                <!-- Empty State (Mirrors Tab 4 Accent + Two-Line Minimal Hierarchy) -->
+                <StackPanel x:Name="EmptyStatePanel"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Path Data="M 2,6 L 4.8,8.8 L 10,3.2"
+                              Stroke="#60A5FA"
+                              StrokeThickness="1.5"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round"
+                              Width="11"
+                              Height="11"
+                              Margin="0,0,5,0"
+                              VerticalAlignment="Center"/>
+                        <TextBlock Text="Belum ada tugas"
+                                   Foreground="#E5E7EB"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Text="Ketik di atas lalu tekan Enter"
+                               Foreground="#64FFFFFF"
+                               FontSize="8"
+                               Margin="0,2,0,0"
+                               HorizontalAlignment="Center"/>
+                </StackPanel>
+
+                <!-- Scrollable Task List -->
+                <ScrollViewer x:Name="TodoScrollViewer"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Visibility="Collapsed">
+                    <ItemsControl x:Name="TodoItemsControl">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="RowBorder"
+                                        Background="#08FFFFFF"
+                                        CornerRadius="6"
+                                        Padding="5,2.5"
+                                        Margin="0,1">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <CheckBox Grid.Column="0"
+                                                  Style="{StaticResource TodoCheckBoxStyle}"
+                                                  IsChecked="{Binding IsDone, Mode=OneWay}"
+                                                  Click="TodoCheckBox_Click"/>
+
+                                        <!-- Read Mode: Title (Double-click anywhere across cell to inline edit) -->
+                                        <TextBlock x:Name="TitleText"
+                                                   Grid.Column="1"
+                                                   Background="Transparent"
+                                                   Text="{Binding Title}"
+                                                   ToolTip="{Binding Title}"
+                                                   Foreground="#F3F4F6"
+                                                   FontSize="9.5"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center"
+                                                   Cursor="IBeam"
+                                                   MouseLeftButtonDown="TodoTitle_MouseLeftButtonDown"/>
+
+                                        <!-- Inline Edit Mode -->
+                                        <TextBox Grid.Column="1"
+                                                 Text="{Binding EditText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}"
+                                                 Background="#1CFFFFFF"
+                                                 BorderBrush="#60A5FA"
+                                                 BorderThickness="1"
+                                                 Foreground="#FFFFFF"
+                                                 CaretBrush="#60A5FA"
+                                                 FontSize="9.5"
+                                                 Padding="4,0"
+                                                 VerticalContentAlignment="Center"
+                                                 IsVisibleChanged="InlineEditTextBox_IsVisibleChanged"
+                                                 PreviewKeyDown="InlineEditTextBox_PreviewKeyDown"
+                                                 LostFocus="InlineEditTextBox_LostFocus"/>
+
+                                        <!-- Hover-Only Row Action Buttons (Edit & Delete) -->
+                                        <StackPanel x:Name="RowActionsPanel"
+                                                    Grid.Column="2"
+                                                    Orientation="Horizontal"
+                                                    Margin="4,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="Collapsed">
+                                            <Button Style="{StaticResource TodoRowActionButtonStyle}"
+                                                    ToolTip="Edit tugas"
+                                                    Click="EditTodoButton_Click">
+                                                <Path Data="M 1.5,8.5 L 2.2,6.0 L 6.8,1.4 L 8.6,3.2 L 4.0,7.8 Z"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.15"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      StrokeLineJoin="Round"
+                                                      Width="9.5"
+                                                      Height="9.5"/>
+                                            </Button>
+                                            <Button Style="{StaticResource TodoRowDeleteButtonStyle}"
+                                                    Margin="2,0,0,0"
+                                                    ToolTip="Hapus tugas"
+                                                    Click="DeleteTodoButton_Click"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsDone}" Value="True">
+                                        <Setter TargetName="RowBorder" Property="Background" Value="#04FFFFFF"/>
+                                        <Setter TargetName="TitleText" Property="Foreground" Value="#5CFFFFFF"/>
+                                        <Setter TargetName="TitleText" Property="TextDecorations" Value="Strikethrough"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                                        <Setter TargetName="TitleText" Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                    <Trigger SourceName="RowBorder" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="RowBorder" Property="Background" Value="#14FFFFFF"/>
+                                    </Trigger>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding IsMouseOver, ElementName=RowBorder}" Value="True"/>
+                                            <Condition Binding="{Binding IsEditing}" Value="False"/>
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter TargetName="RowActionsPanel" Property="Visibility" Value="Visible"/>
+                                    </MultiDataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Contextual Mini Progress & Clear Completed Footer (Hidden when 0 tasks) -->
+        <Grid x:Name="TodoFooterGrid"
+              Grid.Row="2"
+              Margin="2,4,2,0"
+              Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="70"
+                        Height="4"
+                        CornerRadius="2"
+                        Background="#1AFFFFFF"
+                        VerticalAlignment="Center"
+                        ClipToBounds="True">
+                    <Border x:Name="TodoProgressFill"
+                            Width="0"
+                            Height="4"
+                            CornerRadius="2"
+                            Background="#60A5FA"
+                            HorizontalAlignment="Left"/>
+                </Border>
+                <TextBlock x:Name="TodoStatsText"
+                           Text="0/0 selesai"
+                           Foreground="#88FFFFFF"
+                           FontSize="8.5"
+                           Margin="6,0,0,0"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <Button x:Name="ClearCompletedButton"
+                    Grid.Column="1"
+                    Content="Bersihkan"
+                    Style="{StaticResource TodoClearButtonStyle}"
+                    Visibility="Collapsed"
+                    IsEnabled="False"
+                    ToolTip="Hapus semua tugas yang sudah selesai"
+                    Click="ClearCompletedButton_Click"/>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -1,0 +1,42 @@
+# .NET / MSBuild build outputs & caches
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+AnyCPU/
+[Pp]ackages/
+artifacts/
+TestResults/
+PublishProfiles/
+build_out*/
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# Visual Studio / JetBrains Rider / VS Code
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+*.DotSettings.user
+*.cache
+
+# Logs, temporary & backup files
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# Windows OS thumbnails & folder metadata
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini

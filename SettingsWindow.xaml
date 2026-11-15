@@ -1,0 +1,1512 @@
+<Window x:Class="PillNotch.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PillNotch"
+        Title="PillNotch Settings"
+        Width="790"
+        Height="600"
+        MinWidth="680"
+        MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Background="#0F1116"
+        Foreground="#F3F4F6">
+
+    <Window.Resources>
+        <!-- Dark Sleek ToolTip -->
+        <Style TargetType="ToolTip">
+            <Setter Property="Background" Value="#1E2330"/>
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="BorderBrush" Value="#3A445C"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="MaxWidth" Value="290"/>
+            <Setter Property="HasDropShadow" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToolTip">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="4" Opacity="0.55"/>
+                            </Border.Effect>
+                            <ContentPresenter>
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextWrapping" Value="Wrap"/>
+                                        <Setter Property="LineHeight" Value="16"/>
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Custom Slim Dark ScrollBar -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Width" Value="7"/>
+            <Setter Property="MinWidth" Value="7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="ThumbRect"
+                                                        Background="#32FFFFFF"
+                                                        CornerRadius="3.5"
+                                                        Margin="1,2"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbRect" Property="Background" Value="#55FFFFFF"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="ThumbRect" Property="Background" Value="#8060A5FA"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Sidebar Navigation -->
+        <Style x:Key="SidebarNavStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#9CA3AF"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="10,9"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="300"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="12000"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="ActiveBar"
+                                        Grid.Column="0"
+                                        Width="3"
+                                        Height="15"
+                                        CornerRadius="1.5"
+                                        Background="#60A5FA"
+                                        Margin="0,0,9,0"
+                                        Visibility="Collapsed"
+                                        VerticalAlignment="Center"/>
+                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#12FFFFFF"/>
+                                <Setter Property="Foreground" Value="#F9FAFB"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#2460A5FA"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#4060A5FA"/>
+                                <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Segmented / Preset Option Button with Unambiguous Selection Highlight -->
+        <Style x:Key="SettingsOptionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#20242E"/>
+            <Setter Property="Foreground" Value="#D1D5DB"/>
+            <Setter Property="BorderBrush" Value="#2E3443"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="11,6"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="12000"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Ellipse x:Name="SwatchDot"
+                                         Width="8"
+                                         Height="8"
+                                         Margin="0,0,6,0"
+                                         VerticalAlignment="Center"
+                                         Visibility="Collapsed"
+                                         Fill="{Binding (local:SettingUi.AccentSwatch), RelativeSource={RelativeSource TemplatedParent}}"/>
+                                <Ellipse x:Name="SelectedDot"
+                                         Width="6"
+                                         Height="6"
+                                         Margin="0,0,6,0"
+                                         VerticalAlignment="Center"
+                                         Visibility="Collapsed"
+                                         Fill="#60A5FA"/>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="local:SettingUi.HasSwatch" Value="True">
+                                <Setter TargetName="SwatchDot" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#2A303E"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#454E64"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="local:SettingUi.IsSelected" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#3060A5FA"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#60A5FA"/>
+                                <Setter TargetName="Root" Property="BorderThickness" Value="1.5"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="local:SettingUi.IsSelected" Value="True"/>
+                                    <Condition Property="local:SettingUi.HasSwatch" Value="False"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="SelectedDot" Property="Visibility" Value="Visible"/>
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="local:SettingUi.IsSelected" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Root" Property="Background" Value="#3E60A5FA"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#93C5FD"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#4860A5FA"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.38"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Action Button (non-toggle utility button) -->
+        <Style x:Key="SettingsActionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#222631"/>
+            <Setter Property="Foreground" Value="#E5E7EB"/>
+            <Setter Property="BorderBrush" Value="#323848"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="12000"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#2D3342"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#475066"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#394154"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.36"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Primary Accent Button -->
+        <Style x:Key="SettingsPrimaryButtonStyle" BasedOn="{StaticResource SettingsActionButtonStyle}" TargetType="Button">
+            <Setter Property="Background" Value="#2860A5FA"/>
+            <Setter Property="BorderBrush" Value="#60A5FA"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <!-- Compact Reorder Button (Up / Down) -->
+        <Style x:Key="ReorderStepButtonStyle" BasedOn="{StaticResource SettingsActionButtonStyle}" TargetType="Button">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+
+        <!-- Fluent Toggle Switch (replaces old CheckBox + wraps labels cleanly) -->
+        <Style x:Key="SettingsSwitchStyle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E5E7EB"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,2"/>
+            <Setter Property="Padding" Value="6,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="12000"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="RowHover"
+                                Background="Transparent"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <ContentPresenter Grid.Column="0"
+                                                  Margin="0,0,16,0"
+                                                  VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True">
+                                    <ContentPresenter.Resources>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="TextWrapping" Value="Wrap"/>
+                                        </Style>
+                                    </ContentPresenter.Resources>
+                                </ContentPresenter>
+
+                                <Border x:Name="Track"
+                                        Grid.Column="1"
+                                        Width="38"
+                                        Height="20"
+                                        CornerRadius="10"
+                                        Background="#262B36"
+                                        BorderBrush="#3D4557"
+                                        BorderThickness="1"
+                                        VerticalAlignment="Center">
+                                    <Border x:Name="Thumb"
+                                            Width="14"
+                                            Height="14"
+                                            CornerRadius="7"
+                                            Background="#9CA3AF"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            Margin="2,0"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="RowHover" Property="Background" Value="#0CFFFFFF"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#55607A"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#2563EB"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#60A5FA"/>
+                                <Setter TargetName="Thumb" Property="Background" Value="#FFFFFF"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Track" Property="Background" Value="#3B82F6"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.42"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact Standalone Switch for Inline Cards -->
+        <Style x:Key="CompactSwitchStyle" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="12000"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Track"
+                                Width="38"
+                                Height="20"
+                                CornerRadius="10"
+                                Background="#262B36"
+                                BorderBrush="#3D4557"
+                                BorderThickness="1">
+                            <Border x:Name="Thumb"
+                                    Width="14"
+                                    Height="14"
+                                    CornerRadius="7"
+                                    Background="#9CA3AF"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    Margin="2,0"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#5A6680"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#2563EB"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#60A5FA"/>
+                                <Setter TargetName="Thumb" Property="Background" Value="#FFFFFF"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.42"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Card & Divider Styles -->
+        <Style x:Key="SettingsCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="#161920"/>
+            <Setter Property="BorderBrush" Value="#242936"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="18,15"/>
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+
+        <Style x:Key="RowDividerStyle" TargetType="Border">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Background" Value="#14FFFFFF"/>
+            <Setter Property="Margin" Value="0,10"/>
+        </Style>
+
+        <Style x:Key="SettingTitleStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+
+        <Style x:Key="SettingSubTextStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#9CA3AF"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="202"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Sidebar -->
+        <Border Grid.Column="0"
+                Background="#14161C"
+                BorderBrush="#222631"
+                BorderThickness="0,0,1,0"
+                Padding="14,18">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0">
+                    <!-- Brand Header -->
+                    <StackPanel Orientation="Horizontal" Margin="4,0,0,2">
+                        <Border Width="22" Height="11" CornerRadius="5.5" Background="#090B10" BorderBrush="#60A5FA" BorderThickness="1.2" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <Ellipse Width="4" Height="4" Fill="#60A5FA" HorizontalAlignment="Left" Margin="3,0,0,0" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="PillNotch"
+                                   Foreground="#FFFFFF"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Text="Pengaturan &amp; Kustomisasi"
+                               Foreground="#9CA3AF"
+                               FontSize="11"
+                               Margin="4,3,0,18"/>
+
+                    <RadioButton x:Name="NavGeneral"
+                                 Content="General"
+                                 IsChecked="True"
+                                 Style="{StaticResource SidebarNavStyle}"
+                                 ToolTip="Tampilan notch, mode auto-hide, shortcut global, animasi, dan startup Windows."
+                                 Checked="SidebarNav_Checked"/>
+                    <RadioButton x:Name="NavTabs"
+                                 Content="Tab &amp; Urutan"
+                                 Style="{StaticResource SidebarNavStyle}"
+                                 ToolTip="Atur urutan ikon tab pada dock bawah notch, aktifkan/nonaktifkan modul, dan pilih urutan saran."
+                                 Checked="SidebarNav_Checked"/>
+                    <RadioButton x:Name="NavFeatures"
+                                 Content="Fitur &amp; OSD"
+                                 Style="{StaticResource SidebarNavStyle}"
+                                 ToolTip="Pengaturan lirik musik, interval hardware monitor, timer, notifikasi Windows, serta OSD Volume &amp; Brightness."
+                                 Checked="SidebarNav_Checked"/>
+                    <RadioButton x:Name="NavAbout"
+                                 Content="About"
+                                 Style="{StaticResource SidebarNavStyle}"
+                                 ToolTip="Versi aplikasi, status hak akses administrator, folder data, dan daftar teknologi."
+                                 Checked="SidebarNav_Checked"/>
+                </StackPanel>
+
+                <Border Grid.Row="1"
+                        Background="#101319"
+                        BorderBrush="#202532"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,8">
+                    <TextBlock Text="Semua perubahan langsung disimpan &amp; diterapkan ke notch."
+                               Foreground="#8E96A5"
+                               FontSize="10.5"
+                               TextWrapping="Wrap"/>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Right Content Area -->
+        <ScrollViewer Grid.Column="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="24,20">
+            <Grid>
+                <!-- ================= 1. GENERAL ================= -->
+                <StackPanel x:Name="GeneralPage">
+                    <TextBlock Text="General" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Sesuaikan gaya tampilan, mode auto-hide cerdas, shortcut, serta perilaku dasar PillNotch."
+                               Foreground="#9CA3AF" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,16"/>
+
+                    <!-- Card: Tampilan Notch -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Tampilan Notch" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,12"/>
+
+                            <!-- Gaya Notch -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Gaya Notch" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Pilih kapsul melayang (Pill) atau Notch menyatu di tepi atas." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="DisplayPillBtn"
+                                            Content="Floating Pill"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="FloatingPill"
+                                            ToolTip="Menampilkan PillNotch sebagai kapsul mengambang beberapa piksel di bawah tepi atas layar."
+                                            Click="DisplayMode_Click"/>
+                                    <Button x:Name="DisplayNotchBtn"
+                                            Content="Attached Notch"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="AttachedNotch"
+                                            ToolTip="Menyatukan PillNotch rapat dengan tepi atas layar seperti notch layar laptop."
+                                            Click="DisplayMode_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <!-- Jarak dari atas -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Jarak dari Atas" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock x:Name="TopMarginHintText"
+                                               Text="Celah piksel dari tepi atas layar pada mode Floating Pill."
+                                               Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="Margin4Btn"
+                                            Content="4 px"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="4"
+                                            ToolTip="Jarak sangat rapat (4 piksel) pada mode Floating Pill."
+                                            Click="TopMargin_Click"/>
+                                    <Button x:Name="Margin6Btn"
+                                            Content="6 px"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="6"
+                                            ToolTip="Jarak standar (6 piksel) pada mode Floating Pill."
+                                            Click="TopMargin_Click"/>
+                                    <Button x:Name="Margin12Btn"
+                                            Content="12 px"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="12"
+                                            ToolTip="Jarak lebih renggang (12 piksel) pada mode Floating Pill."
+                                            Click="TopMargin_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <!-- Tema Warna -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Tema Warna" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Mengatur nuansa latar belakang notch serta warna aksen sorotan." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="ThemeObsidianBtn"
+                                            Content="Obsidian"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            local:SettingUi.HasSwatch="True"
+                                            local:SettingUi.AccentSwatch="#60A5FA"
+                                            Tag="Obsidian"
+                                            ToolTip="Hitam pekat OLED dengan aksen biru lembut (Rekomendasi)."
+                                            Click="ThemePreset_Click"/>
+                                    <Button x:Name="ThemeMidnightBtn"
+                                            Content="Midnight"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            local:SettingUi.HasSwatch="True"
+                                            local:SettingUi.AccentSwatch="#38BDF8"
+                                            Tag="Midnight"
+                                            ToolTip="Biru malam gelap dengan aksen cyan cerah."
+                                            Click="ThemePreset_Click"/>
+                                    <Button x:Name="ThemeEmeraldBtn"
+                                            Content="Emerald"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            local:SettingUi.HasSwatch="True"
+                                            local:SettingUi.AccentSwatch="#34D399"
+                                            Tag="Emerald"
+                                            ToolTip="Hijau zamrud gelap dengan aksen mint segar."
+                                            Click="ThemePreset_Click"/>
+                                    <Button x:Name="ThemeCrimsonBtn"
+                                            Content="Crimson"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            local:SettingUi.HasSwatch="True"
+                                            local:SettingUi.AccentSwatch="#F472B6"
+                                            Margin="0,0,0,6"
+                                            Tag="Crimson"
+                                            ToolTip="Burgundy gelap dengan aksen merah muda neon."
+                                            Click="ThemePreset_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <!-- Ukuran -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Ukuran Notch" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Dimensi panel saat kondisi ringkas (mini) maupun terbuka penuh." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="SizeCompactBtn"
+                                            Content="Compact"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="Compact"
+                                            ToolTip="Ukuran ringkas (Mini 130x24 px • Terbuka 380x126 px)."
+                                            Click="SizePreset_Click"/>
+                                    <Button x:Name="SizeStandardBtn"
+                                            Content="Standard"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="Standard"
+                                            ToolTip="Ukuran seimbang untuk sebagian besar layar (Mini 150x30 px • Terbuka 420x140 px)."
+                                            Click="SizePreset_Click"/>
+                                    <Button x:Name="SizeWideBtn"
+                                            Content="Wide"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="Wide"
+                                            ToolTip="Ukuran lega untuk lirik panjang &amp; daftar tugas (Mini 170x32 px • Terbuka 460x152 px)."
+                                            Click="SizePreset_Click"/>
+                                </WrapPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card: Auto-Hide & Trigger -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Perilaku Auto-Hide &amp; Shortcut" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,4"/>
+                            <TextBlock Text="Atur kapan notch tampil otomatis dan kapan bersembunyi agar tidak menutupi menu aplikasi."
+                                       Style="{StaticResource SettingSubTextStyle}" Margin="0,0,0,12"/>
+
+                            <TextBlock Text="Mode Kemunculan Notch" Style="{StaticResource SettingTitleStyle}" Margin="0,0,0,8"/>
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Button x:Name="VisModeSmartBtn"
+                                        Content="Smart Auto-Hide"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="SmartAutoHide"
+                                        ToolTip="Tampil di desktop / saat tepi atas kosong; otomatis sembunyi saat game Fullscreen atau jendela Maximized menutupi bar atas."
+                                        Click="VisibilityMode_Click"/>
+                                <Button x:Name="VisModeTriggerBtn"
+                                        Content="Tepi Atas Saja"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="TriggerOnly"
+                                        ToolTip="Hemat ruang maksimal: notch tersembunyi sampai kursor menyentuh tepi atas tengah atau shortcut ditekan."
+                                        Click="VisibilityMode_Click"/>
+                                <Button x:Name="VisModeFullscreenBtn"
+                                        Content="Fullscreen Saja"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="HideFullscreenOnly"
+                                        ToolTip="Tetap tampil di desktop &amp; aplikasi normal, hanya sembunyi saat menonton video/game Fullscreen."
+                                        Click="VisibilityMode_Click"/>
+                                <Button x:Name="VisModeAlwaysBtn"
+                                        Content="Selalu Tampil"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="AlwaysVisible"
+                                        ToolTip="Mode klasik: notch selalu muncul di atas layar sepanjang waktu."
+                                        Click="VisibilityMode_Click"/>
+                            </WrapPanel>
+
+                            <Border Background="#11141B"
+                                    BorderBrush="#222836"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="10,7"
+                                    Margin="0,0,0,10">
+                                <TextBlock x:Name="VisibilityModeDescText"
+                                           Text="Tampil normal di desktop kosong; otomatis bersembunyi saat aplikasi Fullscreen atau jendela Maximized menutupi bar atas."
+                                           Foreground="#9CA3AF"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"/>
+                            </Border>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Jeda Sebelum Auto-Hide" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Durasi tunggu saat kondisi memicu auto-hide sebelum notch benar-benar menyusut." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="IdleHide1sBtn"
+                                            Content="1.0s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="1000"
+                                            ToolTip="Sembunyi lebih cepat (1 detik)."
+                                            Click="AutoHideDelay_Click"/>
+                                    <Button x:Name="IdleHide18sBtn"
+                                            Content="1.8s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="1800"
+                                            ToolTip="Jeda seimbang sebelum menyembunyikan notch (1.8 detik)."
+                                            Click="AutoHideDelay_Click"/>
+                                    <Button x:Name="IdleHide4sBtn"
+                                            Content="4.0s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="4000"
+                                            ToolTip="Beri jeda lebih lama sebelum bersembunyi (4 detik)."
+                                            Click="AutoHideDelay_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <TextBlock Text="Shortcut Global (Buka / Tutup Notch)" Style="{StaticResource SettingTitleStyle}"/>
+                            <TextBlock Text="Pintasan keyboard sistem untuk memanggil atau menutup notch kapan saja." Style="{StaticResource SettingSubTextStyle}" Margin="0,2,0,8"/>
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Button x:Name="HotkeyCtrlAltNBtn"
+                                        Content="Ctrl + Alt + N"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="CtrlAltN"
+                                        ToolTip="Gunakan kombinasi Ctrl + Alt + N untuk membuka/menutup notch."
+                                        Click="HotkeyPreset_Click"/>
+                                <Button x:Name="HotkeyCtrlShiftSpaceBtn"
+                                        Content="Ctrl + Shift + Space"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="CtrlShiftSpace"
+                                        ToolTip="Gunakan kombinasi Ctrl + Shift + Space untuk membuka/menutup notch."
+                                        Click="HotkeyPreset_Click"/>
+                                <Button x:Name="HotkeyAltOem3Btn"
+                                        Content="Alt + `"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="AltOem3"
+                                        ToolTip="Gunakan tombol cepat satu tangan Alt + ` (Backtick) di kiri atas keyboard."
+                                        Click="HotkeyPreset_Click"/>
+                                <Button x:Name="HotkeyNoneBtn"
+                                        Content="Nonaktif"
+                                        Style="{StaticResource SettingsOptionButtonStyle}"
+                                        Tag="None"
+                                        ToolTip="Matikan shortcut global agar tidak bentrok dengan aplikasi lain."
+                                        Click="HotkeyPreset_Click"/>
+                            </WrapPanel>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <CheckBox x:Name="HideFullscreenCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Sembunyikan notch otomatis saat aplikasi memenuhi penuh layar (video, game, F11), kecuali aplikasi masuk daftar pengecualian di bawah."
+                                      Checked="AutoHideCheckBox_Changed"
+                                      Unchecked="AutoHideCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Sembunyikan saat Aplikasi Fullscreen" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Game DirectX eksklusif tetap bersembunyi; fullscreen browser atau text editor dapat dikecualikan di bawah." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="AutoDodgeTopBarCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Notch tetap muncul saat bekerja di tengah layar pada jendela Maximized, tetapi otomatis melipat ke bezel begitu kursor naik mendekati bar tab / header atas."
+                                      Checked="AutoHideCheckBox_Changed"
+                                      Unchecked="AutoHideCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Menghindar Otomatis saat Kursor ke Tab / Header Atas (Top-Bar Dodge)" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Notch tetap santai terlihat di jendela Maximized, dan hanya melipat sementara saat Anda mengarahkan mouse ke baris tab atau titlebar atas." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="HideMaximizedCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Aktifkan jika ingin notch selalu bersembunyi saat aplikasi dimaksimalkan meski kursor berada di area konten."
+                                      Checked="AutoHideCheckBox_Changed"
+                                      Unchecked="AutoHideCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Selalu Sembunyikan di Semua Jendela Maximized" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Jika nonaktif, notch hanya menghindar saat kursor naik ke header atas (Top-Bar Dodge) atau saat aplikasi berada dalam daftar Selalu Hide." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <CheckBox x:Name="KeepMiniOnMediaOrTimerCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Jika aktif, mini-pill tetap ditampilkan ketika Spotify/media berputar atau countdown timer berjalan (kecuali mode Fullscreen)."
+                                      Checked="AutoHideCheckBox_Changed"
+                                      Unchecked="AutoHideCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Pertahankan Mini-Pill saat Musik / Timer Aktif" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Membantu Anda melihat judul lagu atau sisa waktu timer secara sekilas (sembunyi tetap saat Fullscreen)." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="ShowTopLineCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Menampilkan kurva lensa hitam tipis di tepi atas layar disertai titik indikator media, timer, dan notifikasi baru saat notch tersembunyi."
+                                      Checked="AutoHideCheckBox_Changed"
+                                      Unchecked="AutoHideCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Penanda Lensa Tepi Atas &amp; Titik Status saat Tersembunyi" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Menampilkan kurva lensa tipis di tepi atas layar beserta titik status media, timer, dan notifikasi baru." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <!-- Per-App Auto-Hide Rules -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Aturan Per-Aplikasi (Pengecualian Auto-Hide)" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Pilih aplikasi mana yang tetap menampilkan notch (meski Maximized/F11) atau yang selalu auto-hide. Bisa juga diubah lewat klik kanan pada notch."
+                                               Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="Segarkan App"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        Margin="12,0,0,0"
+                                        VerticalAlignment="Top"
+                                        ToolTip="Pindai ulang daftar jendela aplikasi yang sedang terbuka di Windows."
+                                        Click="RefreshRunningApps_Click"/>
+                            </Grid>
+
+                            <WrapPanel Orientation="Horizontal" Margin="0,8,0,4">
+                                <Button Content="+ Browser (Chrome, Edge, Firefox)"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Kecualikan Chrome, Edge, Firefox, Brave, dan Opera agar notch tetap tampil di atas browser."
+                                        Click="AddPresetExcludedBrowsers_Click"/>
+                                <Button Content="+ Text Editor (Code, Antigravity, Notepad)"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Kecualikan Antigravity, VS Code, Cursor, Notepad, Notepad++, dan Windows Terminal agar notch tetap tampil saat coding/mengetik."
+                                        Click="AddPresetExcludedEditors_Click"/>
+                            </WrapPanel>
+
+                            <TextBlock Text="Aplikasi yang sedang terbuka (klik kiri: Jangan Hide • klik kanan: Selalu Hide):"
+                                       Foreground="#9CA3AF" FontSize="11" Margin="0,2,0,5"/>
+                            <WrapPanel x:Name="RunningAppsWrapPanel" Orientation="Horizontal" Margin="0,0,0,8"/>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0" Margin="0,0,6,0">
+                                    <TextBox x:Name="CustomAppProcessBox"
+                                             Height="30"
+                                             Padding="9,5"
+                                             Background="#11141B"
+                                             Foreground="#F3F4F6"
+                                             CaretBrush="#60A5FA"
+                                             BorderBrush="#2E3545"
+                                             BorderThickness="1"
+                                             FontSize="12"
+                                             VerticalContentAlignment="Center"
+                                             ToolTip="Ketik nama proses .exe (contoh: chrome, msedge, code, antigravity, vlc)."
+                                             TextChanged="CustomAppProcessBox_TextChanged"/>
+                                    <TextBlock x:Name="CustomAppPlaceholder"
+                                               Text="Ketik nama app (misal: chrome, code, antigravity)..."
+                                               Foreground="#6B7280"
+                                               FontSize="11.5"
+                                               Margin="10,0,8,0"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False"/>
+                                </Grid>
+                                <Button Grid.Column="1"
+                                        Content="+ Jangan Hide"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        Margin="0,0,6,0"
+                                        ToolTip="Tambahkan ke daftar aplikasi yang tetap menampilkan notch."
+                                        Click="AddCustomExcludeApp_Click"/>
+                                <Button Grid.Column="2"
+                                        Content="+ Selalu Hide"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        Margin="0"
+                                        ToolTip="Tambahkan ke daftar aplikasi yang selalu menyembunyikan notch."
+                                        Click="AddCustomForceHideApp_Click"/>
+                            </Grid>
+
+                            <TextBlock x:Name="AppRulesSummaryText"
+                                       Text="Aturan aplikasi aktif:"
+                                       Foreground="#9CA3AF" FontSize="11" Margin="0,0,0,5"/>
+                            <WrapPanel x:Name="ConfiguredAppRulesWrapPanel" Orientation="Horizontal"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card: Animasi & Startup -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Animasi, Hover &amp; Sistem" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,12"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Kecepatan Animasi" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Kelancaran transisi buka/tutup ukuran PillNotch." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="AnimFastBtn"
+                                            Content="Cepat"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="Fast"
+                                            ToolTip="Animasi responsif instan (150 ms buka / 130 ms tutup)."
+                                            Click="AnimSpeed_Click"/>
+                                    <Button x:Name="AnimNormalBtn"
+                                            Content="Normal"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="Normal"
+                                            ToolTip="Animasi seimbang &amp; nyaman (240 ms buka / 200 ms tutup)."
+                                            Click="AnimSpeed_Click"/>
+                                    <Button x:Name="AnimSmoothBtn"
+                                            Content="Halus"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="Smooth"
+                                            ToolTip="Animasi lembut seperti iOS Dynamic Island (360 ms buka / 300 ms tutup)."
+                                            Click="AnimSpeed_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Delay Tutup Otomatis" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Jeda sebelum notch menyusut kembali saat kursor keluar (bila tidak di-Pin)." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="Hover100Btn"
+                                            Content="100 ms"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="100"
+                                            ToolTip="Menutup cepat setelah kursor keluar (100 ms)."
+                                            Click="HoverDelay_Click"/>
+                                    <Button x:Name="Hover200Btn"
+                                            Content="200 ms"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="200"
+                                            ToolTip="Jeda standar untuk mencegah tertutup tidak sengaja (200 ms)."
+                                            Click="HoverDelay_Click"/>
+                                    <Button x:Name="Hover450Btn"
+                                            Content="450 ms"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="450"
+                                            ToolTip="Menunggu hampir setengah detik sebelum kembali ringkas."
+                                            Click="HoverDelay_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <CheckBox x:Name="StartPinnedCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Notch akan langsung dalam mode Pin (terbuka permanen) begitu aplikasi dimulai."
+                                      Checked="StartPinnedCheckBox_Changed"
+                                      Unchecked="StartPinnedCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Mulai dalam Kondisi Tersemat (Pin)" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Menjaga panel notch tetap terbuka saat PillNotch pertama kali dijalankan." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="AutoStartCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Menjalankan PillNotch otomatis di latar belakang setiap kali Anda masuk ke Windows."
+                                      Checked="AutoStartCheckBox_Changed"
+                                      Unchecked="AutoStartCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Jalankan Otomatis saat Windows Startup" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Otomatis aktif saat login Windows (melalui Registry Run user saat ini)." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Kembalikan seluruh tema, ukuran, urutan tab saran, dan opsi fitur ke setelan pabrikan."
+                                           Style="{StaticResource SettingSubTextStyle}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,16,0"/>
+                                <Button Grid.Column="1"
+                                        Content="Reset Semua Default"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        Margin="0"
+                                        ToolTip="Mengembalikan seluruh pengaturan tampilan, tab urutan saran, dan fitur ke kondisi bawaan."
+                                        Click="ResetDefaults_Click"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ================= 2. TAB & URUTAN ================= -->
+                <StackPanel x:Name="TabsPage" Visibility="Collapsed">
+                    <TextBlock Text="Tab &amp; Urutan" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Susun posisi ikon tab di bagian bawah notch, sembunyikan tab yang tidak dibutuhkan, atau pakai urutan yang disarankan."
+                               Foreground="#9CA3AF" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,16"/>
+
+                    <!-- Card: Preview & Preset -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Pratinjau Urutan Dock Bawah" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                                <Border Grid.Column="1" Background="#1D2330" BorderBrush="#2E3648" BorderThickness="1" CornerRadius="10" Padding="9,3">
+                                    <TextBlock x:Name="TabCountSummaryText" Text="7 dari 7 tab aktif" Foreground="#93C5FD" FontSize="11" FontWeight="SemiBold"/>
+                                </Border>
+                            </Grid>
+
+                            <Border Background="#0B0D12"
+                                    BorderBrush="#252A36"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="10,8"
+                                    Margin="0,0,0,10">
+                                <WrapPanel x:Name="TabPreviewWrapPanel" Orientation="Horizontal"/>
+                            </Border>
+
+                            <Border Background="#1660A5FA"
+                                    BorderBrush="#3660A5FA"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="11,8"
+                                    Margin="0,0,0,12">
+                                <TextBlock Text="Saran Default: Musik → Notifikasi → To-Do → Timer → Shortcut → Catatan → Monitor Sistem. Fitur interaktif harian berada di sisi kiri agar cepat diakses, sedangkan statistik latar belakang berada di kanan."
+                                           Foreground="#CFE3FC"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"/>
+                            </Border>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <Button x:Name="UseRecommendedTabsBtn"
+                                        Content="Terapkan Urutan Saran"
+                                        Style="{StaticResource SettingsPrimaryButtonStyle}"
+                                        ToolTip="Mengatur urutan tab sesuai saran default: Musik, Notifikasi, To-Do, Timer, Shortcut, Catatan, Monitor Sistem."
+                                        Click="ApplyRecommendedTabOrder_Click"/>
+                                <Button x:Name="UseClassicTabsBtn"
+                                        Content="Urutan Klasik (Awal)"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Mengembalikan urutan klasik versi awal: Musik, Monitor, Timer, Shortcut, Catatan, To-Do, Notifikasi."
+                                        Click="ApplyClassicTabOrder_Click"/>
+                                <Button x:Name="EnableAllTabsBtn"
+                                        Content="Aktifkan Semua Tab"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Menyalakan kembali seluruh 7 modul tab tanpa mengubah urutannya."
+                                        Click="EnableAllTabs_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card: Reorder List -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Urutan &amp; Aktivasi Tab" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                            <TextBlock Text="Tekan tombol panah naik/turun untuk memindah posisi tab (dari kiri #1 ke kanan). Minimal 1 tab harus tetap aktif."
+                                       Style="{StaticResource SettingSubTextStyle}" Margin="0,3,0,12"/>
+
+                            <StackPanel x:Name="TabOrderListPanel"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ================= 3. FITUR & OSD ================= -->
+                <StackPanel x:Name="FeaturesPage" Visibility="Collapsed">
+                    <TextBlock Text="Fitur &amp; OSD" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Kontrol lirik musik, timer, shortcut drag-drop, notifikasi Windows 11, dan ambil alih OSD sistem."
+                               Foreground="#9CA3AF" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,14"/>
+
+                    <!-- Quick link banner to Tab & Urutan -->
+                    <Border Background="#151923"
+                            BorderBrush="#273044"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,10"
+                            Margin="0,0,0,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Aktif/nonaktif serta urutan modul tab sekarang dikelola secara langsung di menu Tab &amp; Urutan."
+                                       Foreground="#C4CBD8"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,12,0"/>
+                            <Button Grid.Column="1"
+                                    Content="Buka Tab &amp; Urutan"
+                                    Style="{StaticResource SettingsActionButtonStyle}"
+                                    Margin="0"
+                                    ToolTip="Pindah ke halaman pengaturan urutan dan aktivasi tab."
+                                    Click="GoToTabsSection_Click"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Card: Musik, Timer, File & Monitor -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Musik, Lirik, Timer &amp; Monitor" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,8"/>
+
+                            <CheckBox x:Name="ShowMediaCollapsedCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Saat musik berputar dan notch mengecil, tampilkan judul lagu &amp; lirik berjalan satu baris di dalam mini-pill."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Info Lagu &amp; Lirik 1 Baris di Mini-Pill" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Menampilkan teks lagu dan lirik sinkron ringkas ketika notch dalam mode collapsed." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="EnableAsianLyricsCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Mengizinkan pencarian fallback ke KuGou &amp; NetEase dengan filter skrip agar tidak memaksakan hasil lirik bahasa asing yang salah."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Sertakan Sumber Lirik Asia (KuGou &amp; NetEase)" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Memperluas cakupan lagu Asia tetap dengan filter validasi aksara agar hasil selalu relevan." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="TimerSoundCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Memutar bunyi penanda ketika countdown timer selesai menghitung."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Bunyikan Suara saat Timer Selesai" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Memberikan tanda audio singkat ketika waktu hitung mundur mencapai nol." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="TimerAutoExpandCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Otomatis membuka notch pada tab Timer ketika waktu countdown habis."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Buka Notch Otomatis saat Countdown Selesai" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Langsung memperluas panel ke tab Timer agar Anda melihat timer yang selesai." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="ShelfAutoExpandCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Ketika Anda men-drag file/folder ke atas notch yang mengecil, otomatis buka tab Shortcut Cepat untuk menjatuhkannya."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Buka Tab Shortcut Otomatis saat Drag File" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Mempermudah penyimpanan file sementara cukup dengan menyeretnya ke pill." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Interval Refresh Hardware Monitor" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Kecepatan pembacaan metrik CPU, RAM, suhu &amp; jaringan internet." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="Mon1sBtn"
+                                            Content="1.0s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="1000"
+                                            ToolTip="Pembacaan paling responsif setiap 1 detik (sedikit lebih aktif)."
+                                            Click="MonitorInterval_Click"/>
+                                    <Button x:Name="Mon15sBtn"
+                                            Content="1.5s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="1500"
+                                            ToolTip="Keseimbangan optimal antara responsivitas dan efisiensi CPU (1.5 detik)."
+                                            Click="MonitorInterval_Click"/>
+                                    <Button x:Name="Mon3sBtn"
+                                            Content="3.0s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="3000"
+                                            ToolTip="Hemat daya baterai &amp; CPU dengan interval pembaruan setiap 3 detik."
+                                            Click="MonitorInterval_Click"/>
+                                </WrapPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card: Notifikasi Windows 11 -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <CheckBox x:Name="PopupEnabledCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      Margin="0,0,0,4"
+                                      ToolTip="Tangkap notifikasi dari WhatsApp, Discord, Email, dll melalui Windows Notification Listener dan tampilkan pop-up di notch."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Notifikasi Windows 11 &amp; Pop-up Dinamis" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Tampilkan banner notifikasi yang masuk langsung di notch tanpa mengganggu fokus." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="ShowNotifFullscreenCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Izinkan banner notifikasi sementara tetap muncul meski sedang membuka aplikasi Fullscreen."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Tampilkan Pop-up di Atas Aplikasi Fullscreen" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Notifikasi tetap muncul sekilas ketika menonton film atau bermain fullscreen." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <Border Style="{StaticResource RowDividerStyle}"/>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Durasi Banner Pop-up" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Lama notifikasi ditampilkan sebelum notch menyusut lagi." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="Notif25sBtn"
+                                            Content="2.5s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="2500"
+                                            ToolTip="Banner pop-up menutup cepat dalam 2.5 detik."
+                                            Click="NotifDuration_Click"/>
+                                    <Button x:Name="Notif4sBtn"
+                                            Content="4s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Tag="4000"
+                                            ToolTip="Durasi ideal untuk membaca pengirim dan isi singkat (4 detik)."
+                                            Click="NotifDuration_Click"/>
+                                    <Button x:Name="Notif6sBtn"
+                                            Content="6s"
+                                            Style="{StaticResource SettingsOptionButtonStyle}"
+                                            Margin="0,0,0,6"
+                                            Tag="6000"
+                                            ToolTip="Banner pop-up bertahan lebih lama (6 detik)."
+                                            Click="NotifDuration_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border Background="#11141B" BorderBrush="#232836" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,10">
+                                <TextBlock x:Name="NotificationStatusText"
+                                           Text="Status: Memeriksa izin..."
+                                           Foreground="#9CA3AF"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"/>
+                            </Border>
+
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Button Content="Minta Izin"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Ajukan ulang izin UserNotificationListener kepada Windows 11."
+                                        Click="RequestNotifAccess_Click"/>
+                                <Button Content="Buka Settings Windows"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Buka pengaturan privasi Notifications Windows untuk memberi izin ke PillNotch."
+                                        Click="OpenWinNotifSettings_Click"/>
+                                <Button Content="Test Pop-up"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Simulasikan notifikasi masuk untuk melihat tampilan pop-up di notch."
+                                        Click="TestPopup_Click"/>
+                            </WrapPanel>
+
+                            <TextBlock Text="Riwayat Notifikasi Terbaru" Foreground="#9CA3AF" FontSize="11.5" Margin="0,2,0,6"/>
+                            <ItemsControl x:Name="RecentNotificationsList" MaxHeight="110">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#10FFFFFF" CornerRadius="6" Padding="8,5" Margin="0,0,0,4">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Foreground="#E5E7EB" FontSize="11.5" TextTrimming="CharacterEllipsis">
+                                                    <Run Text="{Binding AppName, Mode=OneWay}" FontWeight="SemiBold"/>
+                                                    <Run Text=": "/>
+                                                    <Run Text="{Binding Title, Mode=OneWay}"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Column="1" Text="{Binding TimeDisplay, Mode=OneWay}" Foreground="#9CA3AF" FontSize="10.5" Margin="10,0,0,0"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card: Kontrol & OSD Sistem Windows -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <CheckBox x:Name="EnableSystemOsdCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      Margin="0,0,0,4"
+                                      ToolTip="Mengambil alih indikator bar suara (Volume), kecerahan layar (Brightness), Lock Keys, dan Charger ke tampilan PillNotch."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Kontrol &amp; OSD Sistem Windows (Volume, Brightness)" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Tampilkan progress bar interaktif di notch saat volume, kecerahan layar, atau tombol lock berubah." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="TakeOverVolumeKeysCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Menangkap tombol media Volume Up/Down/Mute agar suara dikontrol langsung oleh PillNotch tanpa memicu bar bawaan Windows."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Tangkap Tombol Volume (Cegah OSD Bawaan)" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Tombol volume keyboard akan diarahkan langsung ke Core Audio Windows lewat PillNotch." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="SuppressNativeOsdCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Secara ringan menyembunyikan pop-up bar Volume &amp; Brightness bawaan Windows 11/10 ketika perubahan berasal dari tombol FN atau mixer."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Sembunyikan OSD Bawaan Windows 11 (Brightness / Volume)" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Mencegah tampil ganda antara flyout bawaan Windows dan OSD di notch." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="ShowKeyLockOsdCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Memunculkan status pill ON/OFF setiap kali Anda menekan Caps Lock, Num Lock, atau Scroll Lock."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Indikator Caps Lock, Num Lock &amp; Scroll Lock" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Menampilkan banner singkat berstatus ON atau OFF di notch saat tombol pengunci ditekan." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="ShowPowerOsdCheckBox"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      ToolTip="Menampilkan notifikasi status AC / baterai dan persentase daya ketika adaptor charger dicolokkan atau dilepas."
+                                      Checked="FeatureCheckBox_Changed"
+                                      Unchecked="FeatureCheckBox_Changed">
+                                <StackPanel>
+                                    <TextBlock Text="Notifikasi Status Charger &amp; Baterai" Style="{StaticResource SettingTitleStyle}"/>
+                                    <TextBlock Text="Menampilkan informasi daya singkat di notch saat charger tersambung atau dicabut." Style="{StaticResource SettingSubTextStyle}"/>
+                                </StackPanel>
+                            </CheckBox>
+
+                            <Border Background="#11141B" BorderBrush="#232836" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,6,0,10">
+                                <TextBlock x:Name="SystemOsdStatusText"
+                                           Text="Status: Volume &amp; Brightness siap"
+                                           Foreground="#9CA3AF"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"/>
+                            </Border>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Content="Test OSD Volume"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Menampilkan contoh tampilan OSD Volume di notch."
+                                        Click="TestVolumeOsd_Click"/>
+                                <Button Content="Test OSD Brightness"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Menampilkan contoh tampilan OSD Kecerahan Layar di notch."
+                                        Click="TestBrightnessOsd_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ================= 4. ABOUT ================= -->
+                <StackPanel x:Name="AboutPage" Visibility="Collapsed">
+                    <TextBlock Text="About" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Informasi aplikasi, hak akses sensor hardware, dan sumber data."
+                               Foreground="#9CA3AF" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,16"/>
+
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <Border Width="28" Height="14" CornerRadius="7" Background="#090B10" BorderBrush="#60A5FA" BorderThickness="1.3" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <Ellipse Width="5" Height="5" Fill="#60A5FA" HorizontalAlignment="Left" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="PillNotch" FontSize="19" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                                <Border Background="#2460A5FA" BorderBrush="#4060A5FA" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="v1.0.0" Foreground="#93C5FD" FontSize="11" FontWeight="SemiBold"/>
+                                </Border>
+                            </StackPanel>
+
+                            <TextBlock Text="Dynamic Island / Notch minimalis dan ringan untuk Windows 11. Dirancang agar ringkas, responsif, dan dapat disesuaikan sesuai gaya kerja Anda."
+                                       Foreground="#D1D5DB"
+                                       FontSize="12.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,14"/>
+
+                            <TextBlock Text="Teknologi &amp; Referensi:" Foreground="#9CA3AF" FontSize="11.5" FontWeight="SemiBold"/>
+                            <Border Background="#11141B" BorderBrush="#232836" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,6,0,12">
+                                <TextBlock Text="• C# &amp; .NET 8 WPF (Native Windows Desktop)&#x0a;• WinRT GlobalSystemMediaTransportControls &amp; UserNotificationListener&#x0a;• LibreHardwareMonitorLib (Sensor suhu CPU &amp; GPU)&#x0a;• Core Audio COM &amp; WMI / DDC-CI Brightness Control&#x0a;• Referensi Lirik Musik: LRCLIB, SimpMusic, Karalyr, Megalobiz, Lyrist, Lyrics.ovh, KuGou, NetEase"
+                                           Foreground="#D1D5DB"
+                                           FontSize="12"
+                                           LineHeight="19"
+                                           TextWrapping="Wrap"/>
+                            </Border>
+
+                            <Border Background="#11141B" BorderBrush="#232836" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,0,0,12">
+                                <TextBlock x:Name="AboutRuntimeStatusText"
+                                           Text="Hak akses: Standard User"
+                                           Foreground="#9CA3AF"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"/>
+                            </Border>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Content="Buka Folder Data (%AppData%)"
+                                        Style="{StaticResource SettingsActionButtonStyle}"
+                                        ToolTip="Membuka folder %AppData%\PillNotch tempat settings.json, catatan, dan daftar To-Do tersimpan."
+                                        Click="OpenAppDataFolder_Click"/>
+                                <Button x:Name="AboutRunAdminButton"
+                                        Content="Restart sebagai Administrator"
+                                        Style="{StaticResource SettingsPrimaryButtonStyle}"
+                                        ToolTip="Memulai ulang PillNotch dengan hak akses Administrator agar sensor suhu CPU Windows dapat dibaca."
+                                        Click="AboutRunAdmin_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</Window>
