@@ -33,10 +33,50 @@ namespace PillNotch.Views
         private readonly Queue<double> _ramHistory = new();
         private readonly Queue<double> _gpuHistory = new();
         private readonly Queue<double> _netHistory = new();
+        private string _viewStyle = "FourCards";
 
         public SystemStatsView()
         {
             InitializeComponent();
+        }
+
+        public void SetViewStyle(string? style)
+        {
+            _viewStyle = style switch
+            {
+                "MinimalFlat" => "MinimalFlat",
+                "CompactBars" => "CompactBars",
+                _ => "FourCards"
+            };
+
+            bool isFlat = _viewStyle != "FourCards";
+            bool hideSpark = _viewStyle == "CompactBars";
+            var cardStyle = (Style)FindResource(isFlat ? "StatCardFlatStyle" : "StatCardStyle");
+            CpuCard.Style = cardStyle;
+            RamCard.Style = cardStyle;
+            GpuCard.Style = cardStyle;
+            NetCard.Style = cardStyle;
+
+            var sepVis = isFlat ? Visibility.Visible : Visibility.Collapsed;
+            ColSep1.Visibility = sepVis;
+            ColSep2.Visibility = sepVis;
+            ColSep3.Visibility = sepVis;
+
+            var sparkVis = hideSpark ? Visibility.Collapsed : Visibility.Visible;
+            CpuSparkCanvas.Visibility = sparkVis;
+            RamSparkCanvas.Visibility = sparkVis;
+            GpuSparkCanvas.Visibility = sparkVis;
+            NetSparkCanvas.Visibility = sparkVis;
+
+            double barH = hideSpark ? 4.5 : 2.5;
+            CpuBar.Height = barH;
+            RamBar.Height = barH;
+            GpuBar.Height = barH;
+
+            double numSize = hideSpark ? 17.5 : 15.5;
+            CpuText.FontSize = numSize;
+            RamPercentText.FontSize = numSize;
+            GpuPercentText.FontSize = numSize;
         }
 
         public void ApplyHardwareSnapshot(HardwareSnapshot snap)

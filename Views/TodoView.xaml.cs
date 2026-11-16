@@ -70,6 +70,18 @@ namespace PillNotch.Views
         private static readonly Brush MutedStatsBrush = FreezeBrush(Color.FromArgb(0x7A, 0xFF, 0xFF, 0xFF));
         private static readonly Brush CompleteStatsBrush = FreezeBrush(Color.FromRgb(0xA7, 0xF3, 0xD0));
 
+        public static readonly DependencyProperty ViewStyleProperty = DependencyProperty.Register(
+            nameof(ViewStyle),
+            typeof(string),
+            typeof(TodoView),
+            new PropertyMetadata("Frameless"));
+
+        public string ViewStyle
+        {
+            get => (string)GetValue(ViewStyleProperty);
+            set => SetValue(ViewStyleProperty, value);
+        }
+
         private readonly ObservableCollection<TodoDisplayItem> _items = new();
         private readonly TodoService _todoService;
 
@@ -108,6 +120,51 @@ namespace PillNotch.Views
             }
 
             UpdateSummaryAndNotify();
+        }
+
+        public void SetViewStyle(string? style)
+        {
+            string normalized = style switch
+            {
+                "ProgressFooter" => "ProgressFooter",
+                "CompactFocus" => "CompactFocus",
+                _ => "Frameless"
+            };
+            ViewStyle = normalized;
+
+            bool isFooter = normalized == "ProgressFooter";
+            if (isFooter)
+            {
+                Grid.SetRow(TodoFooterGrid, 3);
+                Grid.SetColumn(TodoFooterGrid, 0);
+                Grid.SetColumnSpan(TodoFooterGrid, 2);
+                TodoFooterGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
+                TodoFooterGrid.Margin = new Thickness(3, 3, 3, 0);
+                Grid.SetColumnSpan(TodoInputBorder, 2);
+                FooterMiniBarTrack.Visibility = Visibility.Visible;
+                TodoProgressTrack.Height = 1;
+                TodoProgressFill.Visibility = Visibility.Collapsed;
+                TodoListContainer.MinHeight = 46;
+                TodoListContainer.MaxHeight = 52;
+            }
+            else
+            {
+                Grid.SetRow(TodoFooterGrid, 0);
+                Grid.SetColumn(TodoFooterGrid, 1);
+                Grid.SetColumnSpan(TodoFooterGrid, 1);
+                TodoFooterGrid.HorizontalAlignment = HorizontalAlignment.Right;
+                TodoFooterGrid.Margin = new Thickness(5, 0, 2, 3);
+                Grid.SetColumnSpan(TodoInputBorder, 1);
+                FooterMiniBarTrack.Visibility = Visibility.Collapsed;
+                TodoProgressTrack.Height = 1.5;
+                TodoProgressFill.Visibility = Visibility.Visible;
+                TodoListContainer.MinHeight = 62;
+                TodoListContainer.MaxHeight = 66;
+            }
+
+            int total = _items.Count;
+            int done = _items.Count(i => i.IsDone);
+            UpdateProgressBarVisual(total == 0 ? 0.0 : (double)done / total, total > 0 && done == total);
         }
 
         private static SolidColorBrush FreezeBrush(Color color)
@@ -266,6 +323,9 @@ namespace PillNotch.Views
             TodoProgressFill.Background = allDone
                 ? CompleteProgressBrush
                 : ActiveProgressBrush;
+
+            FooterMiniBarFill.Width = Math.Round(56.0 * ratio, 1);
+            FooterMiniBarFill.Background = TodoProgressFill.Background;
         }
 
         private void TodoProgressTrack_SizeChanged(object sender, SizeChangedEventArgs e)

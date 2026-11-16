@@ -277,6 +277,83 @@
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
 
+        <!-- Clickable Visual Layout Preset Card with Wireframe Preview -->
+        <Style x:Key="SettingsPreviewTileStyle" TargetType="Button">
+            <Setter Property="Background" Value="#0E1118"/>
+            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="BorderBrush" Value="#222836"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,7"/>
+            <Setter Property="Margin" Value="0,0,7,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="12000"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="CardRoot"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CardRoot" Property="Background" Value="#161C28"/>
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="#3E4C6A"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="local:SettingUi.IsSelected" Value="True">
+                                <Setter TargetName="CardRoot" Property="Background" Value="#1E60A5FA"/>
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="#60A5FA"/>
+                                <Setter TargetName="CardRoot" Property="BorderThickness" Value="1.4"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="CardRoot" Property="Background" Value="#2A60A5FA"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Mini Color Swatch Dot Button -->
+        <Style x:Key="MiniSwatchButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Ring"
+                                CornerRadius="9"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="#48FFFFFF"
+                                BorderThickness="1.2">
+                            <Ellipse x:Name="SelDot" Width="5" Height="5" Fill="#FFFFFF" Visibility="Collapsed"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="#FFFFFF"/>
+                                <Setter TargetName="Ring" Property="BorderThickness" Value="1.6"/>
+                            </Trigger>
+                            <Trigger Property="local:SettingUi.IsSelected" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="#FFFFFF"/>
+                                <Setter TargetName="Ring" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="SelDot" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="ReorderStepButtonStyle" BasedOn="{StaticResource SettingsActionButtonStyle}" TargetType="Button">
             <Setter Property="Width" Value="26"/>
             <Setter Property="Height" Value="26"/>
@@ -716,6 +793,60 @@
                             <StackPanel>
                                 <TextBlock Tag="CardTitle" Text="Tampilan Visual" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,10"/>
 
+                                <!-- Live Visual Preview Mockup -->
+                                <Border local:SettingUi.SearchKeywords="preview visual gaya notch pill tema warna ukuran live"
+                                        Background="#090C12"
+                                        BorderBrush="#1E2432"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Margin="0,0,0,10"
+                                        Height="74"
+                                        ClipToBounds="True">
+                                    <Grid>
+                                        <!-- Subtle fake desktop top chrome -->
+                                        <Border Height="16" VerticalAlignment="Top" Background="#121722" BorderBrush="#1AFFFFFF" BorderThickness="0,0,0,1"/>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="10,5,0,0">
+                                            <Ellipse Width="5" Height="5" Fill="#EF4444" Opacity="0.55" Margin="0,0,4,0"/>
+                                            <Ellipse Width="5" Height="5" Fill="#F59E0B" Opacity="0.55" Margin="0,0,4,0"/>
+                                            <Ellipse Width="5" Height="5" Fill="#10B981" Opacity="0.55"/>
+                                        </StackPanel>
+
+                                        <!-- Dynamic Notch Live Silhouette -->
+                                        <Border x:Name="LivePreviewNotchBox"
+                                                Width="136"
+                                                Height="26"
+                                                CornerRadius="0,0,12,12"
+                                                Background="#FF000000"
+                                                BorderBrush="#36FFFFFF"
+                                                BorderThickness="1"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Top"
+                                                Margin="0,0,0,0"
+                                                Padding="9,0">
+                                            <Grid>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                                    <Ellipse x:Name="LivePreviewAccentDot" Width="6" Height="6" Fill="#60A5FA" Margin="0,0,6,0"/>
+                                                    <Border Width="42" Height="4" CornerRadius="2" Background="#60FFFFFF"/>
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                    <Border x:Name="LivePreviewEq1" Width="2" Height="7" CornerRadius="1" Background="#60A5FA" Margin="1,0"/>
+                                                    <Border x:Name="LivePreviewEq2" Width="2" Height="10" CornerRadius="1" Background="#60A5FA" Margin="1,0"/>
+                                                    <Border x:Name="LivePreviewEq3" Width="2" Height="5" CornerRadius="1" Background="#60A5FA" Margin="1,0"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+
+                                        <TextBlock x:Name="LivePreviewSummaryText"
+                                                   Text="Attached Notch • Obsidian • Mini 150×30 → 420×140"
+                                                   Foreground="#8E96A5"
+                                                   FontSize="10"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Bottom"
+                                                   Margin="8,0,8,7"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </Border>
+
                                 <Grid local:SettingUi.SearchKeywords="gaya tampilan floating pill attached notch kapsul">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -780,85 +911,231 @@
 
                                 <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
-                                <Grid local:SettingUi.SearchKeywords="tema warna color obsidian midnight emerald crimson aksen">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
-                                        <TextBlock Text="Tema Warna" Style="{StaticResource SettingTitleStyle}"/>
-                                        <TextBlock Text="Nuansa latar dan warna aksen sorotan." Style="{StaticResource SettingSubTextStyle}"/>
-                                    </StackPanel>
-                                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="ThemeObsidianBtn"
-                                                Content="Obsidian"
-                                                Style="{StaticResource SettingsOptionButtonStyle}"
-                                                local:SettingUi.HasSwatch="True"
-                                                local:SettingUi.AccentSwatch="#60A5FA"
-                                                Tag="Obsidian"
-                                                ToolTip="Hitam pekat OLED dengan aksen biru."
-                                                Click="ThemePreset_Click"/>
-                                        <Button x:Name="ThemeMidnightBtn"
-                                                Content="Midnight"
-                                                Style="{StaticResource SettingsOptionButtonStyle}"
-                                                local:SettingUi.HasSwatch="True"
-                                                local:SettingUi.AccentSwatch="#38BDF8"
-                                                Tag="Midnight"
-                                                ToolTip="Biru malam gelap dengan aksen cyan."
-                                                Click="ThemePreset_Click"/>
-                                        <Button x:Name="ThemeEmeraldBtn"
-                                                Content="Emerald"
-                                                Style="{StaticResource SettingsOptionButtonStyle}"
-                                                local:SettingUi.HasSwatch="True"
-                                                local:SettingUi.AccentSwatch="#34D399"
-                                                Tag="Emerald"
-                                                ToolTip="Hijau zamrud gelap dengan aksen mint."
-                                                Click="ThemePreset_Click"/>
-                                        <Button x:Name="ThemeCrimsonBtn"
-                                                Content="Crimson"
-                                                Style="{StaticResource SettingsOptionButtonStyle}"
-                                                local:SettingUi.HasSwatch="True"
-                                                local:SettingUi.AccentSwatch="#F472B6"
-                                                Margin="0,0,0,5"
-                                                Tag="Crimson"
-                                                ToolTip="Burgundy gelap dengan aksen pink."
-                                                Click="ThemePreset_Click"/>
-                                    </WrapPanel>
-                                </Grid>
+                                <StackPanel local:SettingUi.SearchKeywords="tema warna color obsidian midnight emerald crimson custom hex latar belakang aksen">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <TextBlock Text="Tema Warna" Style="{StaticResource SettingTitleStyle}"/>
+                                            <TextBlock Text="Pilih preset tema atau atur hex warna latar &amp; aksen sendiri." Style="{StaticResource SettingSubTextStyle}"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="ThemeObsidianBtn"
+                                                    Content="Obsidian"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    local:SettingUi.HasSwatch="True"
+                                                    local:SettingUi.AccentSwatch="#60A5FA"
+                                                    Tag="Obsidian"
+                                                    ToolTip="Hitam pekat OLED dengan aksen biru."
+                                                    Click="ThemePreset_Click"/>
+                                            <Button x:Name="ThemeMidnightBtn"
+                                                    Content="Midnight"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    local:SettingUi.HasSwatch="True"
+                                                    local:SettingUi.AccentSwatch="#38BDF8"
+                                                    Tag="Midnight"
+                                                    ToolTip="Biru malam gelap dengan aksen cyan."
+                                                    Click="ThemePreset_Click"/>
+                                            <Button x:Name="ThemeEmeraldBtn"
+                                                    Content="Emerald"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    local:SettingUi.HasSwatch="True"
+                                                    local:SettingUi.AccentSwatch="#34D399"
+                                                    Tag="Emerald"
+                                                    ToolTip="Hijau zamrud gelap dengan aksen mint."
+                                                    Click="ThemePreset_Click"/>
+                                            <Button x:Name="ThemeCrimsonBtn"
+                                                    Content="Crimson"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    local:SettingUi.HasSwatch="True"
+                                                    local:SettingUi.AccentSwatch="#F472B6"
+                                                    Tag="Crimson"
+                                                    ToolTip="Burgundy gelap dengan aksen pink."
+                                                    Click="ThemePreset_Click"/>
+                                            <Button x:Name="ThemeCustomBtn"
+                                                    Content="Custom"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    local:SettingUi.HasSwatch="True"
+                                                    local:SettingUi.AccentSwatch="#A78BFA"
+                                                    Margin="0,0,0,5"
+                                                    Tag="Custom"
+                                                    ToolTip="Atur sendiri warna latar &amp; aksen hex."
+                                                    Click="ThemePreset_Click"/>
+                                        </WrapPanel>
+                                    </Grid>
+
+                                    <Border x:Name="CustomThemePanel"
+                                            Background="#0E1118"
+                                            BorderBrush="#1E2432"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="11,9"
+                                            Margin="0,7,0,0"
+                                            Visibility="Collapsed">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Border x:Name="CustomBgSwatch" Width="16" Height="16" CornerRadius="4" Background="#FF000000" BorderBrush="#44FFFFFF" BorderThickness="1" Margin="0,0,7,0"/>
+                                                    <TextBlock Text="Latar" Foreground="#CBD5E1" FontSize="11.5" FontWeight="Medium" Width="40" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#FF000000" Tag="#FF000000" ToolTip="Hitam OLED (#FF000000)" Click="QuickBgColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#F50B0F18" Tag="#F50B0F18" ToolTip="Obsidian Slate (#F50B0F18)" Click="QuickBgColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#F2101726" Tag="#F2101726" ToolTip="Midnight Blue (#F2101726)" Click="QuickBgColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#E6141416" Tag="#E6141416" ToolTip="Smoke Transparan (#E6141416)" Click="QuickBgColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#F5180B18" Tag="#F5180B18" ToolTip="Plum Gelap (#F5180B18)" Click="QuickBgColor_Click"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="2" Background="#161B24" BorderBrush="#2A3244" BorderThickness="1" CornerRadius="5" Padding="6,2">
+                                                    <TextBox x:Name="CustomBgHexBox"
+                                                             Width="76"
+                                                             Background="Transparent"
+                                                             BorderThickness="0"
+                                                             Foreground="#F3F4F6"
+                                                             CaretBrush="#60A5FA"
+                                                             FontFamily="Consolas"
+                                                             FontSize="11"
+                                                             Text="#FF000000"
+                                                             TextChanged="CustomThemeHex_TextChanged"/>
+                                                </Border>
+                                            </Grid>
+
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Border x:Name="CustomAccentSwatch" Width="16" Height="16" CornerRadius="4" Background="#60A5FA" BorderBrush="#44FFFFFF" BorderThickness="1" Margin="0,0,7,0"/>
+                                                    <TextBlock Text="Aksen" Foreground="#CBD5E1" FontSize="11.5" FontWeight="Medium" Width="40" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#60A5FA" Tag="#60A5FA" ToolTip="Sky Blue (#60A5FA)" Click="QuickAccentColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#22D3EE" Tag="#22D3EE" ToolTip="Cyan (#22D3EE)" Click="QuickAccentColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#34D399" Tag="#34D399" ToolTip="Emerald (#34D399)" Click="QuickAccentColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#A78BFA" Tag="#A78BFA" ToolTip="Violet (#A78BFA)" Click="QuickAccentColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#FBBF24" Tag="#FBBF24" ToolTip="Amber (#FBBF24)" Click="QuickAccentColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#F472B6" Tag="#F472B6" ToolTip="Rose Pink (#F472B6)" Click="QuickAccentColor_Click"/>
+                                                    <Button Style="{StaticResource MiniSwatchButtonStyle}" Background="#F87171" Tag="#F87171" ToolTip="Coral Red (#F87171)" Click="QuickAccentColor_Click"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="2" Background="#161B24" BorderBrush="#2A3244" BorderThickness="1" CornerRadius="5" Padding="6,2">
+                                                    <TextBox x:Name="CustomAccentHexBox"
+                                                             Width="76"
+                                                             Background="Transparent"
+                                                             BorderThickness="0"
+                                                             Foreground="#F3F4F6"
+                                                             CaretBrush="#60A5FA"
+                                                             FontFamily="Consolas"
+                                                             FontSize="11"
+                                                             Text="#60A5FA"
+                                                             TextChanged="CustomThemeHex_TextChanged"/>
+                                                </Border>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
 
                                 <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
-                                <Grid local:SettingUi.SearchKeywords="ukuran dimensi size compact standard wide lebar tinggi">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
-                                        <TextBlock Text="Ukuran Notch" Style="{StaticResource SettingTitleStyle}"/>
-                                        <TextBlock Text="Dimensi saat ringkas dan saat terbuka." Style="{StaticResource SettingSubTextStyle}"/>
-                                    </StackPanel>
-                                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="SizeCompactBtn"
-                                                Content="Compact"
-                                                Style="{StaticResource SettingsOptionButtonStyle}"
-                                                Tag="Compact"
-                                                ToolTip="Ringkas (Mini 130x24 • Terbuka 380x126)."
-                                                Click="SizePreset_Click"/>
-                                        <Button x:Name="SizeStandardBtn"
-                                                Content="Standard"
-                                                Style="{StaticResource SettingsOptionButtonStyle}"
-                                                Tag="Standard"
-                                                ToolTip="Standar (Mini 150x30 • Terbuka 420x140)."
-                                                Click="SizePreset_Click"/>
-                                        <Button x:Name="SizeWideBtn"
-                                                Content="Wide"
-                                                Style="{StaticResource SettingsOptionButtonStyle}"
-                                                Margin="0,0,0,5"
-                                                Tag="Wide"
-                                                ToolTip="Lega (Mini 170x32 • Terbuka 460x152)."
-                                                Click="SizePreset_Click"/>
-                                    </WrapPanel>
-                                </Grid>
+                                <StackPanel local:SettingUi.SearchKeywords="ukuran dimensi size compact standard wide custom lebar tinggi slider px">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <TextBlock Text="Ukuran Notch" Style="{StaticResource SettingTitleStyle}"/>
+                                            <TextBlock Text="Dimensi saat ringkas dan saat terbuka (atau atur bebas)." Style="{StaticResource SettingSubTextStyle}"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="SizeCompactBtn"
+                                                    Content="Compact"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    Tag="Compact"
+                                                    ToolTip="Ringkas (Mini 130x24 • Terbuka 380x126)."
+                                                    Click="SizePreset_Click"/>
+                                            <Button x:Name="SizeStandardBtn"
+                                                    Content="Standard"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    Tag="Standard"
+                                                    ToolTip="Standar (Mini 150x30 • Terbuka 420x140)."
+                                                    Click="SizePreset_Click"/>
+                                            <Button x:Name="SizeWideBtn"
+                                                    Content="Wide"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    Tag="Wide"
+                                                    ToolTip="Lega (Mini 170x32 • Terbuka 460x152)."
+                                                    Click="SizePreset_Click"/>
+                                            <Button x:Name="SizeCustomBtn"
+                                                    Content="Custom"
+                                                    Style="{StaticResource SettingsOptionButtonStyle}"
+                                                    Margin="0,0,0,5"
+                                                    Tag="Custom"
+                                                    ToolTip="Sesuaikan lebar &amp; tinggi secara manual."
+                                                    Click="SizePreset_Click"/>
+                                        </WrapPanel>
+                                    </Grid>
+
+                                    <Border x:Name="CustomSizePanel"
+                                            Background="#0E1118"
+                                            BorderBrush="#1E2432"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="11,9"
+                                            Margin="0,7,0,0"
+                                            Visibility="Collapsed">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="14"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+
+                                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,8">
+                                                <DockPanel Margin="0,0,0,2">
+                                                    <TextBlock Text="Mini Lebar" Foreground="#CBD5E1" FontSize="11"/>
+                                                    <TextBlock x:Name="CustomCwValText" Text="150 px" Foreground="#93C5FD" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                </DockPanel>
+                                                <Slider x:Name="CustomCwSlider" Minimum="110" Maximum="240" TickFrequency="2" IsSnapToTickEnabled="True" ValueChanged="CustomSizeSlider_ValueChanged"/>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,8">
+                                                <DockPanel Margin="0,0,0,2">
+                                                    <TextBlock Text="Mini Tinggi" Foreground="#CBD5E1" FontSize="11"/>
+                                                    <TextBlock x:Name="CustomChValText" Text="30 px" Foreground="#93C5FD" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                </DockPanel>
+                                                <Slider x:Name="CustomChSlider" Minimum="22" Maximum="44" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="CustomSizeSlider_ValueChanged"/>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="1" Grid.Column="0">
+                                                <DockPanel Margin="0,0,0,2">
+                                                    <TextBlock Text="Terbuka Lebar" Foreground="#CBD5E1" FontSize="11"/>
+                                                    <TextBlock x:Name="CustomEwValText" Text="420 px" Foreground="#93C5FD" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                </DockPanel>
+                                                <Slider x:Name="CustomEwSlider" Minimum="340" Maximum="540" TickFrequency="4" IsSnapToTickEnabled="True" ValueChanged="CustomSizeSlider_ValueChanged"/>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="1" Grid.Column="2">
+                                                <DockPanel Margin="0,0,0,2">
+                                                    <TextBlock Text="Terbuka Tinggi" Foreground="#CBD5E1" FontSize="11"/>
+                                                    <TextBlock x:Name="CustomEhValText" Text="140 px" Foreground="#93C5FD" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                </DockPanel>
+                                                <Slider x:Name="CustomEhSlider" Minimum="120" Maximum="200" TickFrequency="2" IsSnapToTickEnabled="True" ValueChanged="CustomSizeSlider_ValueChanged"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -1099,6 +1376,49 @@
                                         <TextBlock Text="Menampilkan lengkungan lensa tipis serta titik media, timer, dan notifikasi." Style="{StaticResource SettingSubTextStyle}"/>
                                     </StackPanel>
                                 </CheckBox>
+
+                                <!-- Live Bezel Hide Mode Preview -->
+                                <UniformGrid Columns="2" Margin="0,8,0,0" local:SettingUi.SearchKeywords="preview lensa bezel titik status sembunyi auto-hide">
+                                    <Border x:Name="BezelLensPreviewCard"
+                                            Background="#0B0E14"
+                                            BorderBrush="#60A5FA"
+                                            BorderThickness="1.2"
+                                            CornerRadius="7"
+                                            Padding="10,8"
+                                            Margin="0,0,5,0">
+                                        <StackPanel>
+                                            <Border Height="28" Background="#161C28" CornerRadius="4" Margin="0,0,0,6" ClipToBounds="True">
+                                                <Grid>
+                                                    <Path Data="M 10,0 C 26,0 32,7 46,7 L 114,7 C 128,7 134,0 150,0 Z"
+                                                          Fill="#000000" Stroke="#45FFFFFF" StrokeThickness="0.8"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Top"/>
+                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0">
+                                                        <Ellipse Width="3" Height="3" Fill="#60A5FA" Margin="0,0,3,0"/>
+                                                        <Ellipse Width="3" Height="3" Fill="#FBBF24" Margin="0,0,3,0"/>
+                                                        <Ellipse Width="3" Height="3" Fill="#34D399"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock Text="Lensa Bezel + Titik Status" Foreground="#F3F4F6" FontSize="10.5" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Kurva tipis 116×8.5 dengan indikator aktif" Foreground="#8E96A5" FontSize="9.2"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="TotalHidePreviewCard"
+                                            Background="#0B0E14"
+                                            BorderBrush="#222836"
+                                            BorderThickness="1"
+                                            CornerRadius="7"
+                                            Padding="10,8"
+                                            Margin="5,0,0,0">
+                                        <StackPanel>
+                                            <Border Height="28" Background="#161C28" CornerRadius="4" Margin="0,0,0,6">
+                                                <TextBlock Text="Tepi layar bersih 100%" Foreground="#4B5563" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="Sembunyi Total 100%" Foreground="#F3F4F6" FontSize="10.5" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Tidak terlihat sama sekali di bezel atas" Foreground="#8E96A5" FontSize="9.2"/>
+                                        </StackPanel>
+                                    </Border>
+                                </UniformGrid>
                             </StackPanel>
                         </Border>
 
@@ -1260,13 +1580,92 @@
                     <StackPanel x:Name="FeaturesPage" Visibility="Collapsed">
                         <TextBlock Text="Modul &amp; Fitur" FontSize="18.5" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,10"/>
                         <TextBlock Tag="PageSub"
-                                   Text="Sesuaikan detail lirik musik, timer, drag-drop shortcut, serta interval hardware monitor."
+                                   Text="Pilih gaya tampilan tiap modul lengkap dengan preview visualnya, beserta pengaturan detail fiturnya."
                                    Foreground="#8E96A5" FontSize="11.5" TextWrapping="Wrap" Margin="0,-7,0,14"/>
 
                         <!-- Card: Musik & Lirik -->
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel>
                                 <TextBlock Tag="CardTitle" Text="Musik &amp; Lirik" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
+
+                                <StackPanel local:SettingUi.SearchKeywords="tampilan gaya musik pemutar lirik split focus strip preview">
+                                    <TextBlock Text="Gaya Tampilan Tab Musik" Style="{StaticResource SettingTitleStyle}" Margin="0,0,0,7"/>
+                                    <UniformGrid Columns="3" Margin="0,0,-7,4">
+                                        <Button x:Name="MusicStyleSplitBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="SplitLyrics" Click="MusicViewStyle_Click"
+                                                ToolTip="Album dan kontrol di kiri, lirik sinkron otomatis di kanan.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="6,5" Margin="0,0,0,5">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                                <Border Width="11" Height="11" CornerRadius="3" Background="#2563EB" Margin="0,0,4,0"/>
+                                                                <StackPanel VerticalAlignment="Center">
+                                                                    <Border Width="22" Height="3" CornerRadius="1.5" Background="#E5E7EB" Margin="0,0,0,2"/>
+                                                                    <Border Width="14" Height="2" CornerRadius="1" Background="#6B7280"/>
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                            <Border Height="2" CornerRadius="1" Background="#374151"/>
+                                                        </StackPanel>
+                                                        <Border Grid.Column="1" Width="1" Background="#1E2432" Margin="5,1"/>
+                                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                            <Border Width="30" Height="2.5" CornerRadius="1" Background="#4B5563" Margin="0,0,0,3"/>
+                                                            <Border Width="38" Height="3" CornerRadius="1.5" Background="#FFFFFF" Margin="0,0,0,3"/>
+                                                            <Border Width="26" Height="2.5" CornerRadius="1" Background="#4B5563"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Split + Lirik" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Lirik terbuka otomatis" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="MusicStyleFocusBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="PlayerFocus" Click="MusicViewStyle_Click"
+                                                ToolTip="Cover lebih besar di tengah tanpa membuka panel lirik otomatis.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,5">
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                            <Border Width="14" Height="14" CornerRadius="3.5" Background="#60A5FA" Margin="0,0,6,0"/>
+                                                            <StackPanel VerticalAlignment="Center">
+                                                                <Border Width="42" Height="3.5" CornerRadius="1.5" Background="#F3F4F6" Margin="0,0,0,3"/>
+                                                                <Border Width="26" Height="2.5" CornerRadius="1" Background="#6B7280"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <Border Height="2.5" CornerRadius="1" Background="#60A5FA" Width="54" HorizontalAlignment="Left"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Fokus Pemutar" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Cover lega, lirik manual" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="MusicStyleCompactBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="CompactStrip" Click="MusicViewStyle_Click"
+                                                ToolTip="Tampilan lebih ringkas dengan cover kecil.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,5">
+                                                    <Grid VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Border Width="10" Height="10" CornerRadius="2.5" Background="#38BDF8" Margin="0,0,6,0"/>
+                                                            <StackPanel VerticalAlignment="Center">
+                                                                <Border Width="48" Height="3" CornerRadius="1.5" Background="#E5E7EB" Margin="0,0,0,3"/>
+                                                                <Border Width="66" Height="2" CornerRadius="1" Background="#374151"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Strip Ringkas" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Cover kecil, minimal" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                </StackPanel>
+
+                                <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
                                 <CheckBox x:Name="ShowMediaCollapsedCheckBox"
                                           Style="{StaticResource SettingsSwitchStyle}"
@@ -1296,10 +1695,224 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Card: To-Do List -->
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel>
+                                <TextBlock Tag="CardTitle" Text="To-Do List" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
+
+                                <StackPanel local:SettingUi.SearchKeywords="tampilan gaya todo checklist daftar tugas progress lingkaran preview">
+                                    <TextBlock Text="Gaya Tampilan To-Do List" Style="{StaticResource SettingTitleStyle}" Margin="0,0,0,7"/>
+                                    <UniformGrid Columns="3" Margin="0,0,-7,0">
+                                        <Button x:Name="TodoStyleFramelessBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Frameless" Click="TodoViewStyle_Click"
+                                                ToolTip="Minimalist frameless, checkbox lingkaran, garis progres tipis di atas daftar.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,0,5">
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <Border Height="6" CornerRadius="2" Background="#16FFFFFF" Margin="0,0,0,2"/>
+                                                        <Border Height="1.5" Background="#60A5FA" Width="40" HorizontalAlignment="Left" Margin="0,0,0,3"/>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,2.5">
+                                                            <Ellipse Width="5" Height="5" Stroke="#9CA3AF" StrokeThickness="1" Margin="0,0,4,0"/>
+                                                            <Border Width="52" Height="2.5" CornerRadius="1" Background="#D1D5DB" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Ellipse Width="5" Height="5" Fill="#34D399" Margin="0,0,4,0"/>
+                                                            <Border Width="42" Height="2.5" CornerRadius="1" Background="#4B5563" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Frameless" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Lingkaran &amp; garis progres" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="TodoStyleFooterBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="ProgressFooter" Click="TodoViewStyle_Click"
+                                                ToolTip="Input penuh di atas dan progress bar + counter di footer bawah.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,0,5">
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <Border Height="6" CornerRadius="2" Background="#16FFFFFF" Margin="0,0,0,4"/>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                            <Ellipse Width="5" Height="5" Stroke="#9CA3AF" StrokeThickness="1" Margin="0,0,4,0"/>
+                                                            <Border Width="54" Height="2.5" CornerRadius="1" Background="#D1D5DB" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <Grid>
+                                                            <Border Width="34" Height="3" CornerRadius="1.5" Background="#60A5FA" HorizontalAlignment="Left"/>
+                                                            <Border Width="16" Height="3" CornerRadius="1.5" Background="#374151" HorizontalAlignment="Right"/>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Progress Bawah" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Bar status di bawah" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="TodoStyleCompactBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="CompactFocus" Click="TodoViewStyle_Click"
+                                                ToolTip="Baris rapat tanpa pemisah, muat lebih banyak tugas sekaligus.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,0,5">
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <Border Height="5" CornerRadius="2" Background="#16FFFFFF" Margin="0,0,0,3"/>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,2.5">
+                                                            <Border Width="4.5" Height="4.5" CornerRadius="1.2" BorderBrush="#9CA3AF" BorderThickness="0.8" Margin="0,0,4,0"/>
+                                                            <Border Width="56" Height="2.2" CornerRadius="1" Background="#D1D5DB"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,2.5">
+                                                            <Border Width="4.5" Height="4.5" CornerRadius="1.2" BorderBrush="#9CA3AF" BorderThickness="0.8" Margin="0,0,4,0"/>
+                                                            <Border Width="44" Height="2.2" CornerRadius="1" Background="#9CA3AF"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Border Width="4.5" Height="4.5" CornerRadius="1.2" Background="#34D399" Margin="0,0,4,0"/>
+                                                            <Border Width="38" Height="2.2" CornerRadius="1" Background="#4B5563"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Daftar Padat" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Muat hingga 4 baris" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card: Catatan (Notepad) -->
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel>
+                                <TextBlock Tag="CardTitle" Text="Catatan (Notepad)" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
+
+                                <StackPanel local:SettingUi.SearchKeywords="tampilan gaya catatan notes notepad frameless kotak fokus preview">
+                                    <TextBlock Text="Gaya Tampilan Catatan" Style="{StaticResource SettingTitleStyle}" Margin="0,0,0,7"/>
+                                    <UniformGrid Columns="3" Margin="0,0,-7,0">
+                                        <Button x:Name="NotesStyleMinimalBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Minimal" Click="NotesViewStyle_Click"
+                                                ToolTip="Area ketik menyatu di notch hitam + garis aksen fokus &amp; info baris di bawah.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,0,5">
+                                                    <Grid>
+                                                        <StackPanel>
+                                                            <Border Height="1" Background="#60A5FA" Margin="0,5,0,3" Opacity="0.7"/>
+                                                            <Border Width="54" Height="2.5" CornerRadius="1" Background="#D1D5DB" HorizontalAlignment="Left" Margin="0,0,0,2.5"/>
+                                                            <Border Width="40" Height="2.5" CornerRadius="1" Background="#9CA3AF" HorizontalAlignment="Left"/>
+                                                        </StackPanel>
+                                                        <Border Height="2" Width="28" Background="#374151" VerticalAlignment="Bottom" HorizontalAlignment="Left"/>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Minimal" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Frameless &amp; info baris" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="NotesStyleBoxedBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Boxed" Click="NotesViewStyle_Click"
+                                                ToolTip="Editor dibingkai kotak lembut agar batas ketikan lebih tegas.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,0,5">
+                                                    <Grid>
+                                                        <Border Height="17" VerticalAlignment="Center" Margin="0,3,0,2" Background="#12FFFFFF" BorderBrush="#2CFFFFFF" BorderThickness="0.8" CornerRadius="4" Padding="4,3">
+                                                            <StackPanel>
+                                                                <Border Width="48" Height="2.5" CornerRadius="1" Background="#D1D5DB" HorizontalAlignment="Left" Margin="0,0,0,2.5"/>
+                                                                <Border Width="32" Height="2" CornerRadius="1" Background="#6B7280" HorizontalAlignment="Left"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Berbingkai" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Kotak editor lembut" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="NotesStyleFocusBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="FocusClean" Click="NotesViewStyle_Click"
+                                                ToolTip="Menyembunyikan status bar bawah agar ruang ketik maksimal.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,0,5">
+                                                    <StackPanel>
+                                                        <Border Height="1" Background="#2AFFFFFF" Margin="0,5,0,3"/>
+                                                        <Border Width="58" Height="2.5" CornerRadius="1" Background="#E5E7EB" HorizontalAlignment="Left" Margin="0,0,0,3"/>
+                                                        <Border Width="48" Height="2.5" CornerRadius="1" Background="#9CA3AF" HorizontalAlignment="Left" Margin="0,0,0,3"/>
+                                                        <Border Width="34" Height="2.5" CornerRadius="1" Background="#6B7280" HorizontalAlignment="Left"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Fokus Ketik" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Tanpa status bar bawah" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Card: Timer, Shortcut & Monitor -->
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel>
                                 <TextBlock Tag="CardTitle" Text="Timer, Shortcut &amp; Monitor PC" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
+
+                                <StackPanel local:SettingUi.SearchKeywords="tampilan gaya timer stopwatch lingkaran ring bar progress preview">
+                                    <TextBlock Text="Gaya Tampilan Timer &amp; Shortcut" Style="{StaticResource SettingTitleStyle}" Margin="0,0,0,7"/>
+                                    <UniformGrid Columns="2" Margin="0,0,-7,8">
+                                        <Button x:Name="TimerStyleRingBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Ring" Click="TimerViewStyle_Click"
+                                                ToolTip="Timer dengan lingkaran progres cyan di kanan.">
+                                            <StackPanel>
+                                                <Border Height="34" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="0,0,0,5">
+                                                    <Grid>
+                                                        <Border Width="34" Height="7" CornerRadius="2" Background="#E5E7EB" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                                        <Ellipse Width="18" Height="18" Stroke="#22D3EE" StrokeThickness="2" Fill="#102C39" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Timer: Lingkaran Progres" FontSize="10.5" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="TimerStyleBarBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="DigitalBar" Click="TimerViewStyle_Click"
+                                                ToolTip="Timer digital minimalis dengan bar progres horizontal.">
+                                            <StackPanel>
+                                                <Border Height="34" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="0,0,0,5">
+                                                    <Grid>
+                                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left">
+                                                            <Border Width="42" Height="7" CornerRadius="2" Background="#E5E7EB" Margin="0,0,0,4"/>
+                                                            <Border Width="56" Height="3" CornerRadius="1.5" Background="#22D3EE"/>
+                                                        </StackPanel>
+                                                        <Ellipse Width="14" Height="14" Fill="#26FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Timer: Digital Bar" FontSize="10.5" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                </StackPanel>
+
+                                <StackPanel local:SettingUi.SearchKeywords="tampilan gaya shortcut file shelf tiles kartu frameless preview">
+                                    <UniformGrid Columns="2" Margin="0,0,-7,4">
+                                        <Button x:Name="ShelfStyleTilesBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Tiles" Click="ShelfViewStyle_Click"
+                                                ToolTip="Area drop berbingkai dengan kartu shortcut ikon kotak.">
+                                            <StackPanel>
+                                                <Border Height="32" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,0,5">
+                                                    <Border Background="#10FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="0.8" CornerRadius="4" Padding="4,3">
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Border Width="14" Height="14" CornerRadius="3" Background="#2660A5FA" Margin="0,0,4,0"/>
+                                                            <Border Width="14" Height="14" CornerRadius="3" Background="#26FBBF24" Margin="0,0,4,0"/>
+                                                            <Border Width="14" Height="14" CornerRadius="3" Background="#2634D399"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Border>
+                                                <TextBlock Text="Shortcut: Kartu Tile" FontSize="10.5" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="ShelfStyleCompactBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="CompactList" Click="ShelfViewStyle_Click"
+                                                ToolTip="Strip ikon frameless menyatu langsung tanpa bingkai dropzone.">
+                                            <StackPanel>
+                                                <Border Height="32" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="0,0,0,5">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Border Width="13" Height="13" CornerRadius="3" Background="#60A5FA" Margin="0,0,8,0"/>
+                                                        <Border Width="13" Height="13" CornerRadius="3" Background="#FBBF24" Margin="0,0,8,0"/>
+                                                        <Border Width="13" Height="13" CornerRadius="3" Background="#34D399"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Shortcut: Strip Frameless" FontSize="10.5" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                </StackPanel>
+
+                                <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
                                 <CheckBox x:Name="TimerSoundCheckBox"
                                           Style="{StaticResource SettingsSwitchStyle}"
@@ -1340,6 +1953,73 @@
                                         <TextBlock Text="Mempermudah penyimpanan file cukup dengan menyeret ke pill." Style="{StaticResource SettingSubTextStyle}"/>
                                     </StackPanel>
                                 </CheckBox>
+
+                                <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
+
+                                <StackPanel local:SettingUi.SearchKeywords="tampilan gaya statistik pc monitor cpu ram gpu sparkline kartu flat bar preview">
+                                    <TextBlock Text="Gaya Tampilan Statistik PC" Style="{StaticResource SettingTitleStyle}" Margin="0,0,0,7"/>
+                                    <UniformGrid Columns="3" Margin="0,0,-7,6">
+                                        <Button x:Name="StatsStyleCardsBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="FourCards" Click="StatsViewStyle_Click"
+                                                ToolTip="4 kartu berbingkai dengan grafik sparkline.">
+                                            <StackPanel>
+                                                <Border Height="34" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="5,4" Margin="0,0,0,5">
+                                                    <UniformGrid Columns="4">
+                                                        <Border Background="#14FFFFFF" CornerRadius="2.5" Margin="1.5"/>
+                                                        <Border Background="#14FFFFFF" CornerRadius="2.5" Margin="1.5"/>
+                                                        <Border Background="#14FFFFFF" CornerRadius="2.5" Margin="1.5"/>
+                                                        <Border Background="#14FFFFFF" CornerRadius="2.5" Margin="1.5"/>
+                                                    </UniformGrid>
+                                                </Border>
+                                                <TextBlock Text="4 Kartu" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Kartu + grafik" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="StatsStyleFlatBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="MinimalFlat" Click="StatsViewStyle_Click"
+                                                ToolTip="Kolom statistik bersih tanpa kotak, dipisah garis vertikal tipis.">
+                                            <StackPanel>
+                                                <Border Height="34" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,0,0,5">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0" Height="3" CornerRadius="1" Background="#60A5FA" Margin="2"/>
+                                                        <Border Grid.Column="1" Width="1" Background="#24FFFFFF" Margin="2,4"/>
+                                                        <Border Grid.Column="2" Height="3" CornerRadius="1" Background="#34D399" Margin="2"/>
+                                                        <Border Grid.Column="3" Width="1" Background="#24FFFFFF" Margin="2,4"/>
+                                                        <Border Grid.Column="4" Height="3" CornerRadius="1" Background="#A78BFA" Margin="2"/>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Frameless" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Garis sekat tipis" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="StatsStyleBarsBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="CompactBars" Click="StatsViewStyle_Click"
+                                                ToolTip="Angka besar + bar progres tegas tanpa grafik sparkline.">
+                                            <StackPanel>
+                                                <Border Height="34" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,0,0,5">
+                                                    <UniformGrid Columns="3">
+                                                        <StackPanel VerticalAlignment="Center" Margin="2,0">
+                                                            <Border Width="12" Height="4" CornerRadius="1.5" Background="#E5E7EB" HorizontalAlignment="Left" Margin="0,0,0,3"/>
+                                                            <Border Height="4" CornerRadius="2" Background="#60A5FA"/>
+                                                        </StackPanel>
+                                                        <StackPanel VerticalAlignment="Center" Margin="2,0">
+                                                            <Border Width="12" Height="4" CornerRadius="1.5" Background="#E5E7EB" HorizontalAlignment="Left" Margin="0,0,0,3"/>
+                                                            <Border Height="4" CornerRadius="2" Background="#34D399"/>
+                                                        </StackPanel>
+                                                        <StackPanel VerticalAlignment="Center" Margin="2,0">
+                                                            <Border Width="12" Height="4" CornerRadius="1.5" Background="#E5E7EB" HorizontalAlignment="Left" Margin="0,0,0,3"/>
+                                                            <Border Height="4" CornerRadius="2" Background="#A78BFA"/>
+                                                        </StackPanel>
+                                                    </UniformGrid>
+                                                </Border>
+                                                <TextBlock Text="Bar Padat" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Fokus angka &amp; bar" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                </StackPanel>
 
                                 <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
@@ -1415,6 +2095,109 @@
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel>
                                 <TextBlock Tag="CardTitle" Text="Notifikasi Windows &amp; Pop-up Banner" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
+
+                                <StackPanel local:SettingUi.SearchKeywords="tampilan gaya daftar notifikasi frameless compact 1 baris kartu preview">
+                                    <TextBlock Text="Gaya Tampilan Daftar Notifikasi" Style="{StaticResource SettingTitleStyle}" Margin="0,0,0,7"/>
+                                    <UniformGrid Columns="3" Margin="0,0,-7,6">
+                                        <Button x:Name="NotifStyleFramelessBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Frameless" Click="NotifViewStyle_Click"
+                                                ToolTip="Baris frameless 2-baris dengan garis tipis &amp; judul utama.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,5" Margin="0,0,0,5">
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                            <Border Width="7" Height="7" CornerRadius="2" Background="#2860A5FA" Margin="0,0,5,0"/>
+                                                            <StackPanel>
+                                                                <Border Width="42" Height="2.5" CornerRadius="1" Background="#F3F4F6" Margin="0,0,0,2"/>
+                                                                <Border Width="54" Height="2" CornerRadius="1" Background="#6B7280"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <Border Height="1" Background="#16FFFFFF" Margin="12,0,0,3"/>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Border Width="7" Height="7" CornerRadius="2" Background="#2834D399" Margin="0,0,5,0"/>
+                                                            <Border Width="48" Height="2.5" CornerRadius="1" Background="#9CA3AF" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Frameless" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="2-baris modern" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="NotifStyleCompactBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Compact" Click="NotifViewStyle_Click"
+                                                ToolTip="Feed 1-baris rapat, muat hingga 3-4 notifikasi tanpa scroll.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,0,5">
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                            <Border Width="5" Height="5" CornerRadius="1.5" Background="#60A5FA" Margin="0,0,4,0"/>
+                                                            <Border Width="54" Height="2.5" CornerRadius="1" Background="#F3F4F6"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                            <Border Width="5" Height="5" CornerRadius="1.5" Background="#34D399" Margin="0,0,4,0"/>
+                                                            <Border Width="48" Height="2.5" CornerRadius="1" Background="#CBD5E1"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Border Width="5" Height="5" CornerRadius="1.5" Background="#A78BFA" Margin="0,0,4,0"/>
+                                                            <Border Width="50" Height="2.5" CornerRadius="1" Background="#9CA3AF"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Ringkas 1-Baris" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Muat 3–4 notif sekaligus" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="NotifStyleCardsBtn" Style="{StaticResource SettingsPreviewTileStyle}" Tag="Cards" Click="NotifViewStyle_Click"
+                                                ToolTip="Kartu rounded terpisah untuk setiap notifikasi.">
+                                            <StackPanel>
+                                                <Border Height="36" Background="#000000" BorderBrush="#1C2230" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,0,0,5">
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <Border Background="#1A60A5FA" BorderBrush="#3860A5FA" BorderThickness="0.8" CornerRadius="3" Padding="4,2" Margin="0,0,0,3">
+                                                            <Border Width="44" Height="2.5" CornerRadius="1" Background="#FFFFFF" HorizontalAlignment="Left"/>
+                                                        </Border>
+                                                        <Border Background="#12FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="0.8" CornerRadius="3" Padding="4,2">
+                                                            <Border Width="38" Height="2.5" CornerRadius="1" Background="#9CA3AF" HorizontalAlignment="Left"/>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="Kartu Terpisah" FontSize="10.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Kotak per notifikasi" Foreground="#8E96A5" FontSize="9.2"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+
+                                    <!-- Live Pop-up Banner Preview -->
+                                    <Border Background="#090C12" BorderBrush="#1E2432" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,4,0,4">
+                                        <Grid>
+                                            <TextBlock Text="Preview Pop-up Banner" Foreground="#7A8496" FontSize="9.5" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                                            <Border x:Name="LiveNotifBannerPreview"
+                                                    Width="210"
+                                                    Height="34"
+                                                    CornerRadius="11"
+                                                    Background="#FF000000"
+                                                    BorderBrush="#30FFFFFF"
+                                                    BorderThickness="1"
+                                                    Padding="8,0"
+                                                    HorizontalAlignment="Right">
+                                                <Grid VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="LiveNotifPreviewBadge" Width="18" Height="18" CornerRadius="5" Background="#2460A5FA" Margin="0,0,7,0">
+                                                        <Ellipse x:Name="LiveNotifPreviewDot" Width="6" Height="6" Fill="#60A5FA"/>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="WhatsApp · Pesan baru" Foreground="#FFFFFF" FontSize="9.5" FontWeight="SemiBold"/>
+                                                        <TextBlock Text="Isi notifikasi tampil sekilas di sini" Foreground="#8E96A5" FontSize="8"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
                                 <CheckBox x:Name="PopupEnabledCheckBox"
                                           Style="{StaticResource SettingsSwitchStyle}"
@@ -1673,6 +2456,10 @@
                                                 Style="{StaticResource SettingsActionButtonStyle}"
                                                 ToolTip="Buka %AppData%\PillNotch."
                                                 Click="OpenAppDataFolder_Click"/>
+                                        <Button Content="Reset ke Pengaturan Awal"
+                                                Style="{StaticResource SettingsActionButtonStyle}"
+                                                ToolTip="Kembalikan semua tampilan, warna, ukuran, dan opsi ke setelan awal."
+                                                Click="ResetDefaults_Click"/>
                                         <Button x:Name="AboutRunAdminButton"
                                                 Content="Restart sebagai Administrator"
                                                 Style="{StaticResource SettingsPrimaryButtonStyle}"

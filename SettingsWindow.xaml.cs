@@ -75,6 +75,8 @@ namespace PillNotch
         private readonly NotificationListenerService _notificationService;
         private readonly SystemOsdService? _systemOsdService;
         private bool _isInitializing;
+        private bool _isCustomThemeMode;
+        private bool _isCustomSizeMode;
 
         public event Action? GeneralSettingsChanged;
         public event Action? FeatureSettingsChanged;
@@ -292,10 +294,59 @@ namespace PillNotch
             ShowKeyLockOsdCheckBox.IsChecked = _settings.ShowKeyLockOsd;
             ShowPowerOsdCheckBox.IsChecked = _settings.ShowPowerOsd;
 
+            string theme = _settings.ThemeName ?? "";
+            _isCustomThemeMode = string.Equals(theme, "Custom", StringComparison.OrdinalIgnoreCase) ||
+                (!IsPresetThemeMatch("Obsidian") && !IsPresetThemeMatch("Midnight") &&
+                 !IsPresetThemeMatch("Emerald") && !IsPresetThemeMatch("Crimson") &&
+                 !string.Equals(theme, "Nusa Obsidian", StringComparison.OrdinalIgnoreCase));
+
+            _isCustomSizeMode = !IsExactSizePreset(130, 24, 380, 126) &&
+                                !IsExactSizePreset(150, 30, 420, 140) &&
+                                !IsExactSizePreset(170, 32, 460, 152);
+
+            SyncCustomThemeAndSizeControls();
             UpdateAllOptionHighlights();
             RefreshAutoHideRuleControls();
             RebuildTabOrderUi();
             _isInitializing = false;
+        }
+
+        private bool IsExactSizePreset(double cw, double ch, double ew, double eh) =>
+            Math.Abs(_settings.CollapsedWidth - cw) < 0.5 &&
+            Math.Abs(_settings.CollapsedHeight - ch) < 0.5 &&
+            Math.Abs(_settings.ExpandedWidth - ew) < 0.5 &&
+            Math.Abs(_settings.ExpandedHeight - eh) < 0.5;
+
+        private bool IsPresetThemeMatch(string preset) => preset switch
+        {
+            "Obsidian" => string.Equals(_settings.BackgroundHex, "#FF000000", StringComparison.OrdinalIgnoreCase) &&
+                          string.Equals(_settings.AccentHex, "#60A5FA", StringComparison.OrdinalIgnoreCase),
+            "Midnight" => string.Equals(_settings.BackgroundHex, "#F5091024", StringComparison.OrdinalIgnoreCase) &&
+                          string.Equals(_settings.AccentHex, "#38BDF8", StringComparison.OrdinalIgnoreCase),
+            "Emerald" => string.Equals(_settings.BackgroundHex, "#F5061510", StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(_settings.AccentHex, "#34D399", StringComparison.OrdinalIgnoreCase),
+            "Crimson" => string.Equals(_settings.BackgroundHex, "#F5160810", StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(_settings.AccentHex, "#F472B6", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+
+        private void SyncCustomThemeAndSizeControls()
+        {
+            if (CustomBgHexBox != null) CustomBgHexBox.Text = _settings.BackgroundHex ?? "#FF000000";
+            if (CustomAccentHexBox != null) CustomAccentHexBox.Text = _settings.AccentHex ?? "#60A5FA";
+            if (CustomCwSlider != null) CustomCwSlider.Value = Math.Clamp(_settings.CollapsedWidth, 110, 240);
+            if (CustomChSlider != null) CustomChSlider.Value = Math.Clamp(_settings.CollapsedHeight, 22, 44);
+            if (CustomEwSlider != null) CustomEwSlider.Value = Math.Clamp(_settings.ExpandedWidth, 340, 540);
+            if (CustomEhSlider != null) CustomEhSlider.Value = Math.Clamp(_settings.ExpandedHeight, 120, 200);
+            UpdateCustomSizeLabels();
+        }
+
+        private void UpdateCustomSizeLabels()
+        {
+            if (CustomCwValText != null) CustomCwValText.Text = $"{_settings.CollapsedWidth:0} px";
+            if (CustomChValText != null) CustomChValText.Text = $"{_settings.CollapsedHeight:0} px";
+            if (CustomEwValText != null) CustomEwValText.Text = $"{_settings.ExpandedWidth:0} px";
+            if (CustomEhValText != null) CustomEhValText.Text = $"{_settings.ExpandedHeight:0} px";
         }
 
         private void UpdateAllOptionHighlights()
@@ -316,21 +367,39 @@ namespace PillNotch
             SettingUi.SetIsSelected(Margin6Btn, _settings.PillTopMargin > 5 && _settings.PillTopMargin <= 9);
             SettingUi.SetIsSelected(Margin12Btn, _settings.PillTopMargin > 9);
 
-            // 3. Theme Preset
+            // 3. Theme Preset + Custom Hex
             string theme = _settings.ThemeName ?? "";
-            bool isMidnight = string.Equals(theme, "Midnight", StringComparison.OrdinalIgnoreCase);
-            bool isEmerald = string.Equals(theme, "Emerald", StringComparison.OrdinalIgnoreCase);
-            bool isCrimson = string.Equals(theme, "Crimson", StringComparison.OrdinalIgnoreCase);
-            bool isObsidian = !isMidnight && !isEmerald && !isCrimson;
+            bool isCustomTheme = _isCustomThemeMode || string.Equals(theme, "Custom", StringComparison.OrdinalIgnoreCase);
+            bool isMidnight = !isCustomTheme && string.Equals(theme, "Midnight", StringComparison.OrdinalIgnoreCase);
+            bool isEmerald = !isCustomTheme && string.Equals(theme, "Emerald", StringComparison.OrdinalIgnoreCase);
+            bool isCrimson = !isCustomTheme && string.Equals(theme, "Crimson", StringComparison.OrdinalIgnoreCase);
+            bool isObsidian = !isCustomTheme && !isMidnight && !isEmerald && !isCrimson;
             SettingUi.SetIsSelected(ThemeObsidianBtn, isObsidian);
             SettingUi.SetIsSelected(ThemeMidnightBtn, isMidnight);
             SettingUi.SetIsSelected(ThemeEmeraldBtn, isEmerald);
             SettingUi.SetIsSelected(ThemeCrimsonBtn, isCrimson);
+            SettingUi.SetIsSelected(ThemeCustomBtn, isCustomTheme);
+            if (CustomThemePanel != null)
+            {
+                CustomThemePanel.Visibility = isCustomTheme ? Visibility.Visible : Visibility.Collapsed;
+            }
 
-            // 4. Size Preset
-            SettingUi.SetIsSelected(SizeCompactBtn, _settings.ExpandedWidth <= 400);
-            SettingUi.SetIsSelected(SizeStandardBtn, _settings.ExpandedWidth > 400 && _settings.ExpandedWidth <= 440);
-            SettingUi.SetIsSelected(SizeWideBtn, _settings.ExpandedWidth > 440);
+            // 4. Size Preset + Custom Sliders
+            bool isCustomSize = _isCustomSizeMode ||
+                (!IsExactSizePreset(130, 24, 380, 126) &&
+                 !IsExactSizePreset(150, 30, 420, 140) &&
+                 !IsExactSizePreset(170, 32, 460, 152));
+            bool isCompact = !isCustomSize && IsExactSizePreset(130, 24, 380, 126);
+            bool isStandard = !isCustomSize && IsExactSizePreset(150, 30, 420, 140);
+            bool isWide = !isCustomSize && IsExactSizePreset(170, 32, 460, 152);
+            SettingUi.SetIsSelected(SizeCompactBtn, isCompact);
+            SettingUi.SetIsSelected(SizeStandardBtn, isStandard);
+            SettingUi.SetIsSelected(SizeWideBtn, isWide);
+            SettingUi.SetIsSelected(SizeCustomBtn, isCustomSize);
+            if (CustomSizePanel != null)
+            {
+                CustomSizePanel.Visibility = isCustomSize ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             // 5. Visibility Mode
             SettingUi.SetIsSelected(VisModeSmartBtn, _settings.VisibilityMode == NotchVisibilityMode.SmartAutoHide);
@@ -396,6 +465,119 @@ namespace PillNotch
             HideFullscreenCheckBox.IsEnabled = _settings.VisibilityMode != NotchVisibilityMode.AlwaysVisible &&
                                                _settings.VisibilityMode != NotchVisibilityMode.TriggerOnly;
             HideMaximizedCheckBox.IsEnabled = _settings.VisibilityMode == NotchVisibilityMode.SmartAutoHide;
+
+            // 12. Visual Layout Presets Across Modules
+            SettingUi.SetIsSelected(MusicStyleSplitBtn, _settings.MusicViewStyle == "SplitLyrics");
+            SettingUi.SetIsSelected(MusicStyleFocusBtn, _settings.MusicViewStyle == "PlayerFocus");
+            SettingUi.SetIsSelected(MusicStyleCompactBtn, _settings.MusicViewStyle == "CompactStrip");
+
+            SettingUi.SetIsSelected(TodoStyleFramelessBtn, _settings.TodoViewStyle == "Frameless");
+            SettingUi.SetIsSelected(TodoStyleFooterBtn, _settings.TodoViewStyle == "ProgressFooter");
+            SettingUi.SetIsSelected(TodoStyleCompactBtn, _settings.TodoViewStyle == "CompactFocus");
+
+            SettingUi.SetIsSelected(NotesStyleMinimalBtn, _settings.NotesViewStyle == "Minimal");
+            SettingUi.SetIsSelected(NotesStyleBoxedBtn, _settings.NotesViewStyle == "Boxed");
+            SettingUi.SetIsSelected(NotesStyleFocusBtn, _settings.NotesViewStyle == "FocusClean");
+
+            SettingUi.SetIsSelected(TimerStyleRingBtn, _settings.TimerViewStyle == "Ring");
+            SettingUi.SetIsSelected(TimerStyleBarBtn, _settings.TimerViewStyle == "DigitalBar");
+
+            SettingUi.SetIsSelected(ShelfStyleTilesBtn, _settings.ShelfViewStyle == "Tiles");
+            SettingUi.SetIsSelected(ShelfStyleCompactBtn, _settings.ShelfViewStyle == "CompactList");
+
+            SettingUi.SetIsSelected(StatsStyleCardsBtn, _settings.SystemStatsViewStyle == "FourCards");
+            SettingUi.SetIsSelected(StatsStyleFlatBtn, _settings.SystemStatsViewStyle == "MinimalFlat");
+            SettingUi.SetIsSelected(StatsStyleBarsBtn, _settings.SystemStatsViewStyle == "CompactBars");
+
+            SettingUi.SetIsSelected(NotifStyleFramelessBtn, _settings.NotificationViewStyle == "Frameless");
+            SettingUi.SetIsSelected(NotifStyleCompactBtn, _settings.NotificationViewStyle == "Compact");
+            SettingUi.SetIsSelected(NotifStyleCardsBtn, _settings.NotificationViewStyle == "Cards");
+
+            UpdateLiveVisualPreviews();
+        }
+
+        private static bool TryParseHexColor(string? hex, out Color color)
+        {
+            color = Colors.Black;
+            if (string.IsNullOrWhiteSpace(hex)) return false;
+            string clean = hex.Trim();
+            if (!clean.StartsWith('#')) clean = "#" + clean;
+            if (clean.Length != 7 && clean.Length != 9) return false;
+            try
+            {
+                color = (Color)ColorConverter.ConvertFromString(clean);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(Color color)
+        {
+            var b = new SolidColorBrush(color);
+            b.Freeze();
+            return b;
+        }
+
+        private void UpdateLiveVisualPreviews()
+        {
+            if (_settings == null) return;
+            Color bgCol = TryParseHexColor(_settings.BackgroundHex, out var parsedBg) ? parsedBg : Colors.Black;
+            Color accentCol = TryParseHexColor(_settings.AccentHex, out var parsedAcc) ? parsedAcc : Color.FromRgb(0x60, 0xA5, 0xFA);
+            var bgBrush = CreateFrozenBrush(bgCol);
+            var accentBrush = CreateFrozenBrush(accentCol);
+            var accentSoftBrush = CreateFrozenBrush(Color.FromArgb(0x28, accentCol.R, accentCol.G, accentCol.B));
+            var rimBrush = CreateFrozenBrush(Color.FromArgb(0x55, accentCol.R, accentCol.G, accentCol.B));
+
+            if (CustomBgSwatch != null) CustomBgSwatch.Background = bgBrush;
+            if (CustomAccentSwatch != null) CustomAccentSwatch.Background = accentBrush;
+
+            if (LivePreviewNotchBox != null)
+            {
+                bool attached = _settings.DisplayMode == NotchDisplayMode.AttachedNotch;
+                double previewW = Math.Clamp(_settings.CollapsedWidth * 0.9, 100, 210);
+                double previewH = Math.Clamp(_settings.CollapsedHeight * 0.85, 20, 36);
+                double topGap = attached ? 0 : Math.Clamp(_settings.PillTopMargin * 0.65, 2, 14);
+
+                LivePreviewNotchBox.Width = previewW;
+                LivePreviewNotchBox.Height = previewH;
+                LivePreviewNotchBox.Background = bgBrush;
+                LivePreviewNotchBox.BorderBrush = rimBrush;
+                LivePreviewNotchBox.CornerRadius = attached ? new CornerRadius(0, 0, 12, 12) : new CornerRadius(previewH / 2.0);
+                LivePreviewNotchBox.Margin = new Thickness(0, topGap, 0, 0);
+                LivePreviewAccentDot.Fill = accentBrush;
+                LivePreviewEq1.Background = accentBrush;
+                LivePreviewEq2.Background = accentBrush;
+                LivePreviewEq3.Background = accentBrush;
+
+                string modeLabel = attached ? "Attached Notch" : $"Floating Pill ({_settings.PillTopMargin:0} px)";
+                LivePreviewSummaryText.Text = $"{modeLabel} • {_settings.ThemeName} • Mini {_settings.CollapsedWidth:0}×{_settings.CollapsedHeight:0} → {_settings.ExpandedWidth:0}×{_settings.ExpandedHeight:0}";
+            }
+
+            if (BezelLensPreviewCard != null && TotalHidePreviewCard != null)
+            {
+                bool showLens = _settings.ShowAutoHideTopLine;
+                var activeBorder = CreateFrozenBrush(Color.FromRgb(0x60, 0xA5, 0xFA));
+                var inactiveBorder = CreateFrozenBrush(Color.FromRgb(0x22, 0x28, 0x36));
+                BezelLensPreviewCard.BorderBrush = showLens ? activeBorder : inactiveBorder;
+                BezelLensPreviewCard.BorderThickness = new Thickness(showLens ? 1.4 : 1.0);
+                BezelLensPreviewCard.Opacity = showLens ? 1.0 : 0.62;
+
+                TotalHidePreviewCard.BorderBrush = !showLens ? activeBorder : inactiveBorder;
+                TotalHidePreviewCard.BorderThickness = new Thickness(!showLens ? 1.4 : 1.0);
+                TotalHidePreviewCard.Opacity = !showLens ? 1.0 : 0.62;
+            }
+
+            if (LiveNotifBannerPreview != null)
+            {
+                LiveNotifBannerPreview.Background = bgBrush;
+                LiveNotifBannerPreview.BorderBrush = rimBrush;
+                LiveNotifBannerPreview.Opacity = _settings.EnableNotificationPopup ? 1.0 : 0.42;
+                LiveNotifPreviewBadge.Background = accentSoftBrush;
+                LiveNotifPreviewDot.Fill = accentBrush;
+            }
         }
 
         private void RebuildTabOrderUi()
@@ -1061,6 +1243,8 @@ namespace PillNotch
         {
             if (sender is not Button btn || btn.Tag is not string preset) return;
 
+            _isCustomThemeMode = preset == "Custom";
+
             switch (preset)
             {
                 case "Obsidian":
@@ -1083,16 +1267,81 @@ namespace PillNotch
                     _settings.BackgroundHex = "#F5160810";
                     _settings.AccentHex = "#F472B6";
                     break;
+                case "Custom":
+                    _settings.ThemeName = "Custom";
+                    break;
             }
+
+            bool prevInit = _isInitializing;
+            _isInitializing = true;
+            if (CustomBgHexBox != null) CustomBgHexBox.Text = _settings.BackgroundHex;
+            if (CustomAccentHexBox != null) CustomAccentHexBox.Text = _settings.AccentHex;
+            _isInitializing = prevInit;
 
             _settings.Save();
             UpdateAllOptionHighlights();
             GeneralSettingsChanged?.Invoke();
         }
 
+        private void QuickBgColor_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string hex) return;
+            _isCustomThemeMode = true;
+            _settings.ThemeName = "Custom";
+            _settings.BackgroundHex = hex;
+            if (CustomBgHexBox != null) CustomBgHexBox.Text = hex;
+            _settings.Save();
+            UpdateAllOptionHighlights();
+            GeneralSettingsChanged?.Invoke();
+        }
+
+        private void QuickAccentColor_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string hex) return;
+            _isCustomThemeMode = true;
+            _settings.ThemeName = "Custom";
+            _settings.AccentHex = hex;
+            if (CustomAccentHexBox != null) CustomAccentHexBox.Text = hex;
+            _settings.Save();
+            UpdateAllOptionHighlights();
+            GeneralSettingsChanged?.Invoke();
+        }
+
+        private void CustomThemeHex_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_isInitializing || _settings == null || CustomBgHexBox == null || CustomAccentHexBox == null) return;
+
+            bool changed = false;
+            if (TryParseHexColor(CustomBgHexBox.Text, out _))
+            {
+                string normBg = CustomBgHexBox.Text.Trim();
+                if (!normBg.StartsWith('#')) normBg = "#" + normBg;
+                _settings.BackgroundHex = normBg.ToUpperInvariant();
+                changed = true;
+            }
+            if (TryParseHexColor(CustomAccentHexBox.Text, out _))
+            {
+                string normAcc = CustomAccentHexBox.Text.Trim();
+                if (!normAcc.StartsWith('#')) normAcc = "#" + normAcc;
+                _settings.AccentHex = normAcc.ToUpperInvariant();
+                changed = true;
+            }
+
+            if (changed)
+            {
+                _isCustomThemeMode = true;
+                _settings.ThemeName = "Custom";
+                _settings.Save();
+                UpdateLiveVisualPreviews();
+                GeneralSettingsChanged?.Invoke();
+            }
+        }
+
         private void SizePreset_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button btn || btn.Tag is not string preset) return;
+
+            _isCustomSizeMode = preset == "Custom";
 
             switch (preset)
             {
@@ -1116,8 +1365,29 @@ namespace PillNotch
                     break;
             }
 
+            bool prevInit = _isInitializing;
+            _isInitializing = true;
+            SyncCustomThemeAndSizeControls();
+            _isInitializing = prevInit;
+
             _settings.Save();
             UpdateAllOptionHighlights();
+            GeneralSettingsChanged?.Invoke();
+        }
+
+        private void CustomSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_isInitializing || _settings == null || CustomCwSlider == null || CustomChSlider == null || CustomEwSlider == null || CustomEhSlider == null) return;
+
+            _isCustomSizeMode = true;
+            _settings.CollapsedWidth = Math.Round(CustomCwSlider.Value);
+            _settings.CollapsedHeight = Math.Round(CustomChSlider.Value);
+            _settings.ExpandedWidth = Math.Round(CustomEwSlider.Value);
+            _settings.ExpandedHeight = Math.Round(CustomEhSlider.Value);
+
+            UpdateCustomSizeLabels();
+            _settings.Save();
+            UpdateLiveVisualPreviews();
             GeneralSettingsChanged?.Invoke();
         }
 
@@ -1198,6 +1468,7 @@ namespace PillNotch
             _settings.KeepMiniOnMediaOrTimer = KeepMiniOnMediaOrTimerCheckBox.IsChecked == true;
             _settings.ShowAutoHideTopLine = ShowTopLineCheckBox.IsChecked == true;
             _settings.Save();
+            UpdateLiveVisualPreviews();
             GeneralSettingsChanged?.Invoke();
         }
 
@@ -1292,12 +1563,44 @@ namespace PillNotch
 
         private void ResetDefaults_Click(object sender, RoutedEventArgs e)
         {
+            _isCustomThemeMode = false;
+            _isCustomSizeMode = false;
             _settings.ResetDefaults();
             _settings.Save();
             LoadControlsFromSettings();
             GeneralSettingsChanged?.Invoke();
             FeatureSettingsChanged?.Invoke();
         }
+
+        private void ApplyViewStyleChoice(object sender, Action<string> assign)
+        {
+            if (sender is not Button btn || btn.Tag is not string styleKey) return;
+            assign(styleKey);
+            _settings.Save();
+            UpdateAllOptionHighlights();
+            FeatureSettingsChanged?.Invoke();
+        }
+
+        private void MusicViewStyle_Click(object sender, RoutedEventArgs e) =>
+            ApplyViewStyleChoice(sender, s => _settings.MusicViewStyle = s);
+
+        private void TodoViewStyle_Click(object sender, RoutedEventArgs e) =>
+            ApplyViewStyleChoice(sender, s => _settings.TodoViewStyle = s);
+
+        private void NotesViewStyle_Click(object sender, RoutedEventArgs e) =>
+            ApplyViewStyleChoice(sender, s => _settings.NotesViewStyle = s);
+
+        private void TimerViewStyle_Click(object sender, RoutedEventArgs e) =>
+            ApplyViewStyleChoice(sender, s => _settings.TimerViewStyle = s);
+
+        private void ShelfViewStyle_Click(object sender, RoutedEventArgs e) =>
+            ApplyViewStyleChoice(sender, s => _settings.ShelfViewStyle = s);
+
+        private void StatsViewStyle_Click(object sender, RoutedEventArgs e) =>
+            ApplyViewStyleChoice(sender, s => _settings.SystemStatsViewStyle = s);
+
+        private void NotifViewStyle_Click(object sender, RoutedEventArgs e) =>
+            ApplyViewStyleChoice(sender, s => _settings.NotificationViewStyle = s);
 
         private void FeatureCheckBox_Changed(object sender, RoutedEventArgs e)
         {

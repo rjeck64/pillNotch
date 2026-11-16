@@ -22,8 +22,9 @@ if /I "%~1"=="release" (
 
 :start_watch
 call :ensure_unlocked
+del /Q "%~dp0*_wpftmp.csproj" >nul 2>&1
 
-"%DOTNET_CMD%" watch run --project "%~dp0PillNotch.csproj"
+"%DOTNET_CMD%" watch --no-hot-reload --project "%~dp0PillNotch.csproj" -- --project "%~dp0PillNotch.csproj"
 set "WATCH_EXIT=%ERRORLEVEL%"
 
 echo.

@@ -43,6 +43,7 @@ namespace PillNotch.Views
         private bool _isPaused;
         private bool _isFinished;
         private bool _isEditingDuration;
+        private string _viewStyle = "Ring";
         private TimeSpan _configuredCountdown = TimeSpan.Zero;
         private TimeSpan _remainingOrElapsed = TimeSpan.Zero;
         private DateTime _lastTickUtc;
@@ -67,6 +68,32 @@ namespace PillNotch.Views
             ApplyModeVisuals();
             UpdateQuickActionHighlights();
             UpdateDisplay(isFinished: false);
+        }
+
+        public void SetViewStyle(string? style)
+        {
+            _viewStyle = string.Equals(style, "DigitalBar", StringComparison.OrdinalIgnoreCase)
+                ? "DigitalBar"
+                : "Ring";
+
+            bool isDigital = _viewStyle == "DigitalBar";
+            RingGraphicGrid.Visibility = isDigital ? Visibility.Collapsed : Visibility.Visible;
+            DigitalProgressTrack.Visibility = isDigital ? Visibility.Visible : Visibility.Collapsed;
+
+            if (isDigital)
+            {
+                RingCardBorder.Width = 42;
+                RingCardBorder.Height = 42;
+                RingCardBorder.CornerRadius = new CornerRadius(21);
+            }
+            else
+            {
+                RingCardBorder.Width = 60;
+                RingCardBorder.Height = 60;
+                RingCardBorder.CornerRadius = new CornerRadius(15);
+            }
+
+            UpdateCircularRing(_isFinished);
         }
 
         private static SolidColorBrush FreezeBrush(Color color)
@@ -203,18 +230,38 @@ namespace PillNotch.Views
 
             if (isFinished)
             {
-                RingCardBorder.Background = RingCardFinishedBg;
-                RingCardBorder.BorderBrush = RingCardFinishedBorder;
+                if (_viewStyle == "DigitalBar")
+                {
+                    RingCardBorder.Background = RingCardFinishedBg;
+                    RingCardBorder.BorderBrush = RingCardFinishedBorder;
+                    DigitalProgressFill.Background = FinishedRingBrush;
+                }
+                else
+                {
+                    RingCardBorder.Background = RingCardFinishedBg;
+                    RingCardBorder.BorderBrush = RingCardFinishedBorder;
+                }
                 RingTrackEllipse.Stroke = FinishedRingBrush;
                 RingTrackEllipse.Opacity = 0.35;
             }
             else
             {
-                RingCardBorder.Background = isActiveLook ? RingCardActiveBg : RingCardIdleBg;
-                RingCardBorder.BorderBrush = isActiveLook ? RingCardActiveBorder : RingCardIdleBorder;
+                if (_viewStyle == "DigitalBar")
+                {
+                    RingCardBorder.Background = QuickDefaultBg;
+                    RingCardBorder.BorderBrush = QuickDefaultBorder;
+                    DigitalProgressFill.Background = CyanRingBrush;
+                }
+                else
+                {
+                    RingCardBorder.Background = isActiveLook ? RingCardActiveBg : RingCardIdleBg;
+                    RingCardBorder.BorderBrush = isActiveLook ? RingCardActiveBorder : RingCardIdleBorder;
+                }
                 RingTrackEllipse.Stroke = TrackTealBrush;
                 RingTrackEllipse.Opacity = 1.0;
             }
+
+            DigitalProgressFill.Width = Math.Round(158.0 * ratio, 1);
 
             if (ratio <= 0.001)
             {

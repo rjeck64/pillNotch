@@ -46,6 +46,11 @@
                                 <Setter TargetName="Box" Property="BorderBrush" Value="#34D399"/>
                                 <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding ViewStyle, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="CompactFocus">
+                                <Setter TargetName="Box" Property="CornerRadius" Value="4"/>
+                                <Setter TargetName="Box" Property="Width" Value="12.5"/>
+                                <Setter TargetName="Box" Property="Height" Value="12.5"/>
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -256,86 +261,113 @@
     </UserControl.Resources>
 
     <Grid VerticalAlignment="Center" MaxHeight="94">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Unified Quick-Add Input + Inline Counter & Ghost Clear -->
-        <Grid Grid.Row="0" Margin="2,0,2,3">
+        <!-- Row 0 Col 0: Unified Quick-Add Input -->
+        <Border x:Name="TodoInputBorder"
+                Grid.Row="0"
+                Grid.Column="0"
+                Style="{StaticResource TodoInputBorderStyle}"
+                Height="21"
+                Margin="2,0,2,3"
+                Padding="7,0,3,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="AddPlaceholderText"
+                           Grid.Column="0"
+                           Text="Tambah tugas baru..."
+                           Foreground="#58FFFFFF"
+                           FontSize="9.2"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False"/>
+
+                <TextBox x:Name="NewTodoTextBox"
+                         Grid.Column="0"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="#F9FAFB"
+                         CaretBrush="#60A5FA"
+                         SelectionBrush="#4560A5FA"
+                         FontSize="9.3"
+                         VerticalContentAlignment="Center"
+                         Padding="0,0,4,0"
+                         TextChanged="NewTodoTextBox_TextChanged"
+                         PreviewKeyDown="NewTodoTextBox_PreviewKeyDown"/>
+
+                <Button x:Name="AddTodoButton"
+                        Grid.Column="1"
+                        Style="{StaticResource TodoAddButtonStyle}"
+                        VerticalAlignment="Center"
+                        ToolTip="Tambah tugas baru (Enter)"
+                        Click="AddTodoButton_Click"/>
+            </Grid>
+        </Border>
+
+        <!-- Summary & Clear Completed (Row 0 Col 1 in Frameless/Compact, moved to Row 3 ColSpan 2 in ProgressFooter) -->
+        <Grid x:Name="TodoFooterGrid"
+              Grid.Row="0"
+              Grid.Column="1"
+              HorizontalAlignment="Right"
+              VerticalAlignment="Center"
+              Margin="5,0,2,3"
+              Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0"
-                    Style="{StaticResource TodoInputBorderStyle}"
-                    Height="21"
-                    Padding="7,0,3,0">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock x:Name="AddPlaceholderText"
-                               Grid.Column="0"
-                               Text="Tambah tugas baru..."
-                               Foreground="#58FFFFFF"
-                               FontSize="9.2"
-                               VerticalAlignment="Center"
-                               IsHitTestVisible="False"/>
-
-                    <TextBox x:Name="NewTodoTextBox"
-                             Grid.Column="0"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Foreground="#F9FAFB"
-                             CaretBrush="#60A5FA"
-                             SelectionBrush="#4560A5FA"
-                             FontSize="9.3"
-                             VerticalContentAlignment="Center"
-                             Padding="0,0,4,0"
-                             TextChanged="NewTodoTextBox_TextChanged"
-                             PreviewKeyDown="NewTodoTextBox_PreviewKeyDown"/>
-
-                    <Button x:Name="AddTodoButton"
-                            Grid.Column="1"
-                            Style="{StaticResource TodoAddButtonStyle}"
-                            VerticalAlignment="Center"
-                            ToolTip="Tambah tugas baru (Enter)"
-                            Click="AddTodoButton_Click"/>
-                </Grid>
-            </Border>
-
-            <!-- Inline Task Counter & Clear Completed -->
-            <StackPanel x:Name="TodoFooterGrid"
-                        Grid.Column="1"
-                        Orientation="Horizontal"
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border x:Name="FooterMiniBarTrack"
+                        Width="56"
+                        Height="3.5"
+                        CornerRadius="1.75"
+                        Background="#1AFFFFFF"
+                        Margin="0,0,6,0"
                         VerticalAlignment="Center"
-                        Margin="7,0,1,0"
+                        ClipToBounds="True"
                         Visibility="Collapsed">
+                    <Border x:Name="FooterMiniBarFill"
+                            Width="0"
+                            Height="3.5"
+                            CornerRadius="1.75"
+                            Background="#60A5FA"
+                            HorizontalAlignment="Left"/>
+                </Border>
                 <TextBlock x:Name="TodoStatsText"
                            Text="0/0 selesai"
                            Foreground="#7AFFFFFF"
                            FontSize="8.3"
                            FontWeight="Medium"
                            VerticalAlignment="Center"/>
-                <Button x:Name="ClearCompletedButton"
-                        Content="Bersihkan"
-                        Style="{StaticResource TodoClearButtonStyle}"
-                        Margin="4,0,0,0"
-                        Visibility="Collapsed"
-                        IsEnabled="False"
-                        ToolTip="Hapus semua tugas yang sudah selesai"
-                        Click="ClearCompletedButton_Click"/>
             </StackPanel>
+            <Button x:Name="ClearCompletedButton"
+                    Grid.Column="1"
+                    Content="Bersihkan"
+                    Style="{StaticResource TodoClearButtonStyle}"
+                    Margin="4,0,0,0"
+                    Visibility="Collapsed"
+                    IsEnabled="False"
+                    ToolTip="Hapus semua tugas yang sudah selesai"
+                    Click="ClearCompletedButton_Click"/>
         </Grid>
 
         <!-- Row 1: Integrated Hairline Divider & Sleek Completion Progress Beam -->
         <Border x:Name="TodoProgressTrack"
                 Grid.Row="1"
+                Grid.Column="0"
+                Grid.ColumnSpan="2"
                 Height="1.5"
                 CornerRadius="0.75"
                 Background="#12FFFFFF"
@@ -351,7 +383,7 @@
         </Border>
 
         <!-- Row 2: Frameless Task Container (Empty State or Scrollable List) -->
-        <Grid Grid.Row="2" MinHeight="62" MaxHeight="66">
+        <Grid x:Name="TodoListContainer" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" MinHeight="62" MaxHeight="66">
             <!-- Frameless Empty State -->
             <StackPanel x:Name="EmptyStatePanel"
                         VerticalAlignment="Center"
@@ -492,6 +524,12 @@
                                     <Setter TargetName="RowBorder" Property="Background" Value="#12FFFFFF"/>
                                     <Setter TargetName="RowDivider" Property="Opacity" Value="0"/>
                                 </Trigger>
+                                <DataTrigger Binding="{Binding ViewStyle, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="CompactFocus">
+                                    <Setter TargetName="RowBorder" Property="Padding" Value="4,1.5"/>
+                                    <Setter TargetName="RowBorder" Property="Margin" Value="0"/>
+                                    <Setter TargetName="TitleText" Property="FontSize" Value="9"/>
+                                    <Setter TargetName="RowDivider" Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
                                         <Condition Binding="{Binding IsMouseOver, ElementName=RowBorder}" Value="True"/>

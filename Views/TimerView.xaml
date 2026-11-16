@@ -264,6 +264,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- Row 0: Mode Label ("Timer" / "Stopwatch") + Subtle Steppers in Timer mode -->
@@ -357,9 +358,28 @@
                     </Border>
                 </Grid>
 
-                <!-- Row 2: Bottom Action Pill ("Reset") -->
-                <Button x:Name="ResetButton"
+                <!-- Row 2: Horizontal Progress Track (Visible in DigitalBar style) -->
+                <Border x:Name="DigitalProgressTrack"
                         Grid.Row="2"
+                        Width="158"
+                        Height="3.5"
+                        CornerRadius="1.75"
+                        Background="#1AFFFFFF"
+                        HorizontalAlignment="Left"
+                        Margin="0,1,0,5"
+                        ClipToBounds="True"
+                        Visibility="Collapsed">
+                    <Border x:Name="DigitalProgressFill"
+                            Width="0"
+                            Height="3.5"
+                            CornerRadius="1.75"
+                            Background="#22D3EE"
+                            HorizontalAlignment="Left"/>
+                </Border>
+
+                <!-- Row 3: Bottom Action Pill ("Reset") -->
+                <Button x:Name="ResetButton"
+                        Grid.Row="3"
                         Content="Reset"
                         HorizontalAlignment="Left"
                         Style="{StaticResource IslandPillResetButtonStyle}"
@@ -377,31 +397,33 @@
                     BorderThickness="1"
                     VerticalAlignment="Center">
                 <Grid Width="48" Height="48" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <!-- Track Circle -->
-                    <Ellipse x:Name="RingTrackEllipse"
-                             Width="44"
-                             Height="44"
-                             Stroke="#1E4B5F"
-                             StrokeThickness="4.5"/>
+                    <Grid x:Name="RingGraphicGrid">
+                        <!-- Track Circle -->
+                        <Ellipse x:Name="RingTrackEllipse"
+                                 Width="44"
+                                 Height="44"
+                                 Stroke="#1E4B5F"
+                                 StrokeThickness="4.5"/>
 
-                    <!-- Full Circle (used at >= 99.9% so there is zero seam) -->
-                    <Ellipse x:Name="RingFullEllipse"
-                             Width="44"
-                             Height="44"
-                             Stroke="#22D3EE"
-                             StrokeThickness="4.5"
-                             Visibility="Collapsed"/>
+                        <!-- Full Circle (used at >= 99.9% so there is zero seam) -->
+                        <Ellipse x:Name="RingFullEllipse"
+                                 Width="44"
+                                 Height="44"
+                                 Stroke="#22D3EE"
+                                 StrokeThickness="4.5"
+                                 Visibility="Collapsed"/>
 
-                    <!-- Partial Sweeping Arc -->
-                    <Path x:Name="RingProgressArc"
-                          Width="48"
-                          Height="48"
-                          Stretch="None"
-                          Stroke="#22D3EE"
-                          StrokeThickness="4.5"
-                          StrokeStartLineCap="Round"
-                          StrokeEndLineCap="Round"
-                          Visibility="Collapsed"/>
+                        <!-- Partial Sweeping Arc -->
+                        <Path x:Name="RingProgressArc"
+                              Width="48"
+                              Height="48"
+                              Stretch="None"
+                              Stroke="#22D3EE"
+                              StrokeThickness="4.5"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Visibility="Collapsed"/>
+                    </Grid>
 
                     <!-- Center Black Circular Play / Pause Button -->
                     <Button x:Name="StartPauseButton"

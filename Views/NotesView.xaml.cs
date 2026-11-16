@@ -77,9 +77,69 @@ namespace PillNotch.Views
             }
 
             _isLoading = false;
+            UpdateNotePlaceholder();
             UpdateHeaderAndStatus(isSavingPending: false);
             UpdateCursorStatus();
             UpdateUndoRedoButtons();
+        }
+
+        private void UpdateNotePlaceholder()
+        {
+            NotePlaceholderText.Visibility = string.IsNullOrEmpty(NoteTextBox.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private static readonly System.Windows.Media.Brush BoxedSurfaceBg = FreezeBrush(System.Windows.Media.Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF));
+        private static readonly System.Windows.Media.Brush BoxedSurfaceBorder = FreezeBrush(System.Windows.Media.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+        private string _viewStyle = "Minimal";
+
+        private static System.Windows.Media.SolidColorBrush FreezeBrush(System.Windows.Media.Color c)
+        {
+            var b = new System.Windows.Media.SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        public void SetViewStyle(string? style)
+        {
+            _viewStyle = style switch
+            {
+                "Boxed" => "Boxed",
+                "FocusClean" => "FocusClean",
+                _ => "Minimal"
+            };
+
+            if (_viewStyle == "Boxed")
+            {
+                HeaderDivider.Visibility = Visibility.Collapsed;
+                NoteEditorSurface.Background = BoxedSurfaceBg;
+                NoteEditorSurface.BorderBrush = BoxedSurfaceBorder;
+                NoteEditorSurface.BorderThickness = new Thickness(1);
+                NoteEditorSurface.Padding = new Thickness(5, 3, 5, 3);
+                NoteEditorSurface.MinHeight = 52;
+                StatusBarGrid.Visibility = Visibility.Visible;
+            }
+            else if (_viewStyle == "FocusClean")
+            {
+                HeaderDivider.Visibility = Visibility.Visible;
+                NoteEditorSurface.Background = System.Windows.Media.Brushes.Transparent;
+                NoteEditorSurface.BorderBrush = System.Windows.Media.Brushes.Transparent;
+                NoteEditorSurface.BorderThickness = new Thickness(0);
+                NoteEditorSurface.Padding = new Thickness(0);
+                NoteEditorSurface.MinHeight = 68;
+                StatusBarGrid.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                HeaderDivider.Visibility = Visibility.Visible;
+                NoteEditorSurface.Background = System.Windows.Media.Brushes.Transparent;
+                NoteEditorSurface.BorderBrush = System.Windows.Media.Brushes.Transparent;
+                NoteEditorSurface.BorderThickness = new Thickness(0);
+                NoteEditorSurface.Padding = new Thickness(0);
+                NoteEditorSurface.MinHeight = 57;
+                StatusBarGrid.Visibility = Visibility.Visible;
+            }
         }
 
         public void SaveNow()
@@ -101,6 +161,7 @@ namespace PillNotch.Views
             _isExternalDirty = false;
             NoteTextBox.Clear();
             _isLoading = false;
+            UpdateNotePlaceholder();
             SaveNow();
             UpdateCursorStatus();
             UpdateUndoRedoButtons();
@@ -136,6 +197,7 @@ namespace PillNotch.Views
                 NoteTextBox.Text = content;
                 NoteTextBox.CaretIndex = 0;
                 _isLoading = false;
+                UpdateNotePlaceholder();
                 SaveNow();
                 UpdateCursorStatus();
                 UpdateUndoRedoButtons();
@@ -386,6 +448,7 @@ namespace PillNotch.Views
 
         private void NoteTextBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            UpdateNotePlaceholder();
             if (_isLoading) return;
             if (!string.IsNullOrWhiteSpace(_activeFilePath))
             {

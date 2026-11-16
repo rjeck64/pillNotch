@@ -44,7 +44,7 @@ namespace PillNotch.Config
         };
 
         // General: Layout & Dimensions (Nusa 150x30 Collapsed / 420x140 Expanded)
-        public int ConfigVersion { get; set; } = 9;
+        public int ConfigVersion { get; set; } = 10;
         public NotchDisplayMode DisplayMode { get; set; } = NotchDisplayMode.AttachedNotch;
         public NotchVisibilityMode VisibilityMode { get; set; } = NotchVisibilityMode.SmartAutoHide;
         public bool KeepMiniOnMediaOrTimer { get; set; } = true;
@@ -101,6 +101,15 @@ namespace PillNotch.Config
         public bool SuppressWindowsNativeOsd { get; set; } = true;
         public bool ShowKeyLockOsd { get; set; } = true;
         public bool ShowPowerOsd { get; set; } = true;
+
+        // Visual layout presets per feature module
+        public string MusicViewStyle { get; set; } = "SplitLyrics";
+        public string NotificationViewStyle { get; set; } = "Frameless";
+        public string TodoViewStyle { get; set; } = "Frameless";
+        public string NotesViewStyle { get; set; } = "Minimal";
+        public string SystemStatsViewStyle { get; set; } = "FourCards";
+        public string TimerViewStyle { get; set; } = "Ring";
+        public string ShelfViewStyle { get; set; } = "Tiles";
 
         // Custom tab order (canonical keys: TabMusic, TabNotifications, TabTodo, TabTimer, TabShelf, TabNotes, TabSystem)
         public List<string> TabOrder { get; set; } = new(RecommendedTabOrder);
@@ -190,6 +199,27 @@ namespace PillNotch.Config
                             needsSave = true;
                         }
 
+                        if (loaded.ConfigVersion < 10)
+                        {
+                            loaded.MusicViewStyle = NormalizeChoice(loaded.MusicViewStyle, "SplitLyrics", "SplitLyrics", "PlayerFocus", "CompactStrip");
+                            loaded.NotificationViewStyle = NormalizeChoice(loaded.NotificationViewStyle, "Frameless", "Frameless", "Compact", "Cards");
+                            loaded.TodoViewStyle = NormalizeChoice(loaded.TodoViewStyle, "Frameless", "Frameless", "ProgressFooter", "CompactFocus");
+                            loaded.NotesViewStyle = NormalizeChoice(loaded.NotesViewStyle, "Minimal", "Minimal", "Boxed", "FocusClean");
+                            loaded.SystemStatsViewStyle = NormalizeChoice(loaded.SystemStatsViewStyle, "FourCards", "FourCards", "MinimalFlat", "CompactBars");
+                            loaded.TimerViewStyle = NormalizeChoice(loaded.TimerViewStyle, "Ring", "Ring", "DigitalBar");
+                            loaded.ShelfViewStyle = NormalizeChoice(loaded.ShelfViewStyle, "Tiles", "Tiles", "CompactList");
+                            loaded.ConfigVersion = 10;
+                            needsSave = true;
+                        }
+
+                        loaded.MusicViewStyle = NormalizeChoice(loaded.MusicViewStyle, "SplitLyrics", "SplitLyrics", "PlayerFocus", "CompactStrip");
+                        loaded.NotificationViewStyle = NormalizeChoice(loaded.NotificationViewStyle, "Frameless", "Frameless", "Compact", "Cards");
+                        loaded.TodoViewStyle = NormalizeChoice(loaded.TodoViewStyle, "Frameless", "Frameless", "ProgressFooter", "CompactFocus");
+                        loaded.NotesViewStyle = NormalizeChoice(loaded.NotesViewStyle, "Minimal", "Minimal", "Boxed", "FocusClean");
+                        loaded.SystemStatsViewStyle = NormalizeChoice(loaded.SystemStatsViewStyle, "FourCards", "FourCards", "MinimalFlat", "CompactBars");
+                        loaded.TimerViewStyle = NormalizeChoice(loaded.TimerViewStyle, "Ring", "Ring", "DigitalBar");
+                        loaded.ShelfViewStyle = NormalizeChoice(loaded.ShelfViewStyle, "Tiles", "Tiles", "CompactList");
+
                         loaded.TabOrder = NormalizeTabOrder(loaded.TabOrder);
                         loaded.AutoHideExcludedApps = NormalizeAppList(loaded.AutoHideExcludedApps);
                         loaded.AutoHideForceApps = NormalizeAppList(loaded.AutoHideForceApps);
@@ -201,8 +231,9 @@ namespace PillNotch.Config
 
                         loaded.ExpandedWidth = Math.Clamp(loaded.ExpandedWidth, 340, 620);
                         loaded.ExpandedHeight = Math.Clamp(loaded.ExpandedHeight, 118, 220);
-                        loaded.CollapsedWidth = Math.Clamp(loaded.CollapsedWidth, 110, 220);
-                        loaded.CollapsedHeight = Math.Clamp(loaded.CollapsedHeight, 22, 40);
+                        loaded.CollapsedWidth = Math.Clamp(loaded.CollapsedWidth, 110, 240);
+                        loaded.CollapsedHeight = Math.Clamp(loaded.CollapsedHeight, 22, 44);
+                        loaded.PillTopMargin = Math.Clamp(loaded.PillTopMargin, 0, 24);
                         loaded.AutoHideIdleDelayMs = Math.Clamp(loaded.AutoHideIdleDelayMs, 0, 15000);
                         return loaded;
                     }
@@ -264,7 +295,29 @@ namespace PillNotch.Config
             SuppressWindowsNativeOsd = def.SuppressWindowsNativeOsd;
             ShowKeyLockOsd = def.ShowKeyLockOsd;
             ShowPowerOsd = def.ShowPowerOsd;
+            MusicViewStyle = def.MusicViewStyle;
+            NotificationViewStyle = def.NotificationViewStyle;
+            TodoViewStyle = def.TodoViewStyle;
+            NotesViewStyle = def.NotesViewStyle;
+            SystemStatsViewStyle = def.SystemStatsViewStyle;
+            TimerViewStyle = def.TimerViewStyle;
+            ShelfViewStyle = def.ShelfViewStyle;
             TabOrder = new List<string>(RecommendedTabOrder);
+        }
+
+        private static string NormalizeChoice(string? raw, string fallback, params string[] allowed)
+        {
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                foreach (var candidate in allowed)
+                {
+                    if (string.Equals(raw.Trim(), candidate, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+            return fallback;
         }
 
         public static List<string> NormalizeTabOrder(IEnumerable<string>? raw)

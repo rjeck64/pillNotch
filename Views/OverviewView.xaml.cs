@@ -62,11 +62,33 @@ namespace PillNotch.Views
         private bool _manualLyricsOpen;
         private bool _userClosedCurrentTrack;
         private bool _includeAsianLyricsSources = true;
+        private string _viewStyle = "SplitLyrics";
 
         public event Action? RetryLyricsRequested;
 
         public bool IsLyricsOpen { get; private set; } = false;
         public bool IsPointerOverLyrics => IsLyricsOpen && LyricsPanelGrid.IsMouseOver;
+
+        public void SetViewStyle(string? style)
+        {
+            _viewStyle = style switch
+            {
+                "PlayerFocus" => "PlayerFocus",
+                "CompactStrip" => "CompactStrip",
+                _ => "SplitLyrics"
+            };
+
+            if (_viewStyle != "SplitLyrics")
+            {
+                IsLyricsOpen = _manualLyricsOpen;
+            }
+            else if (_currentLyrics?.HasLyrics == true && !_userClosedCurrentTrack)
+            {
+                IsLyricsOpen = true;
+            }
+
+            ApplyLyricsDrawerVisuals();
+        }
 
         public void SetAsianLyricsSourcesEnabled(bool enabled)
         {
@@ -235,7 +257,7 @@ namespace PillNotch.Views
                 });
             }
 
-            if (!_userClosedCurrentTrack)
+            if (!_userClosedCurrentTrack && _viewStyle == "SplitLyrics")
             {
                 IsLyricsOpen = true;
             }
@@ -338,9 +360,24 @@ namespace PillNotch.Views
                 LyricsDivider.Visibility = Visibility.Visible;
                 LyricsPanelGrid.Visibility = Visibility.Visible;
 
-                ArtBorder.Width = 44;
-                ArtBorder.Height = 44;
-                ArtBorder.Margin = new Thickness(0, 0, 8, 0);
+                if (_viewStyle == "CompactStrip")
+                {
+                    ArtBorder.Width = 36;
+                    ArtBorder.Height = 36;
+                    ArtBorder.CornerRadius = new CornerRadius(7);
+                    ArtBorder.Margin = new Thickness(0, 0, 8, 0);
+                    TrackTitleText.FontSize = 11;
+                    TrackArtistText.FontSize = 9.2;
+                }
+                else
+                {
+                    ArtBorder.Width = 44;
+                    ArtBorder.Height = 44;
+                    ArtBorder.CornerRadius = new CornerRadius(9);
+                    ArtBorder.Margin = new Thickness(0, 0, 8, 0);
+                    TrackTitleText.FontSize = 12;
+                    TrackArtistText.FontSize = 10;
+                }
                 MiniWaveform.Visibility = Visibility.Collapsed;
 
                 LyricsToggleButton.Background = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
@@ -359,9 +396,24 @@ namespace PillNotch.Views
                 LyricsDivider.Visibility = Visibility.Collapsed;
                 LyricsPanelGrid.Visibility = Visibility.Collapsed;
 
-                ArtBorder.Width = 50;
-                ArtBorder.Height = 50;
-                ArtBorder.Margin = new Thickness(0, 0, 10, 0);
+                if (_viewStyle == "CompactStrip")
+                {
+                    ArtBorder.Width = 38;
+                    ArtBorder.Height = 38;
+                    ArtBorder.CornerRadius = new CornerRadius(7);
+                    ArtBorder.Margin = new Thickness(0, 0, 8, 0);
+                    TrackTitleText.FontSize = 11;
+                    TrackArtistText.FontSize = 9.2;
+                }
+                else
+                {
+                    ArtBorder.Width = 50;
+                    ArtBorder.Height = 50;
+                    ArtBorder.CornerRadius = new CornerRadius(9);
+                    ArtBorder.Margin = new Thickness(0, 0, 10, 0);
+                    TrackTitleText.FontSize = 12;
+                    TrackArtistText.FontSize = 10;
+                }
                 MiniWaveform.Visibility = _isPlaying ? Visibility.Visible : Visibility.Collapsed;
 
                 LyricsToggleButton.Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));

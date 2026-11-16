@@ -17,6 +17,18 @@ namespace PillNotch.Views
         private static readonly Brush ReadBadgeBgBrush = FreezeBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
         private static readonly Brush ReadBadgeFgBrush = FreezeBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
 
+        public static readonly DependencyProperty ViewStyleProperty = DependencyProperty.Register(
+            nameof(ViewStyle),
+            typeof(string),
+            typeof(NotificationsView),
+            new PropertyMetadata("Frameless"));
+
+        public string ViewStyle
+        {
+            get => (string)GetValue(ViewStyleProperty);
+            set => SetValue(ViewStyleProperty, value);
+        }
+
         private readonly NotificationListenerService _notificationService;
 
         public bool IsPointerOverList =>
@@ -39,6 +51,17 @@ namespace PillNotch.Views
             _notificationService.UnreadCountChanged += _ => Dispatcher.BeginInvoke(RefreshViewState);
 
             RefreshViewState();
+        }
+
+        public void SetViewStyle(string? style)
+        {
+            string normalized = style switch
+            {
+                "Compact" => "Compact",
+                "Cards" => "Cards",
+                _ => "Frameless"
+            };
+            ViewStyle = normalized;
         }
 
         private static SolidColorBrush FreezeBrush(Color color)

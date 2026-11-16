@@ -22,6 +22,11 @@
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Watch Include="**\*.xaml" Exclude="obj\**;bin\**" />
+    <Watch Remove="obj\**;bin\**" />
+  </ItemGroup>
+
   <Target Name="ReleaseWatchFileLock"
           BeforeTargets="PrepareForBuild"
           Condition="'$(DOTNET_WATCH)' == '1' And '$(DesignTimeBuild)' != 'true' And !$(MSBuildProjectName.EndsWith('_wpftmp'))">

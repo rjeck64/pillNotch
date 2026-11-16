@@ -39,6 +39,18 @@ namespace PillNotch.Views
         private static readonly Brush ActiveDropBorderBrush = FreezeBrush(Color.FromRgb(0x60, 0xA5, 0xFA));
         private static readonly Brush ActiveDropBackground = FreezeBrush(Color.FromArgb(0x22, 0x60, 0xA5, 0xFA));
 
+        public static readonly DependencyProperty ViewStyleProperty = DependencyProperty.Register(
+            nameof(ViewStyle),
+            typeof(string),
+            typeof(FileShelfView),
+            new PropertyMetadata("Tiles"));
+
+        public string ViewStyle
+        {
+            get => (string)GetValue(ViewStyleProperty);
+            set => SetValue(ViewStyleProperty, value);
+        }
+
         private readonly ObservableCollection<ShelfFileItem> _items = new();
         private readonly ShortcutsService _shortcutsService;
         private ShelfFileItem? _pendingClickItem;
@@ -346,10 +358,33 @@ namespace PillNotch.Views
             return idx == 0 ? $"{size:0} {units[idx]}" : $"{size:0.#} {units[idx]}";
         }
 
+        public void SetViewStyle(string? style)
+        {
+            ViewStyle = string.Equals(style, "CompactList", StringComparison.OrdinalIgnoreCase)
+                ? "CompactList"
+                : "Tiles";
+            SetDropHighlightState(false);
+        }
+
         public void SetDropHighlightState(bool active)
         {
-            DropBorder.BorderBrush = active ? ActiveDropBorderBrush : DefaultDropBorderBrush;
-            DropBorder.Background = active ? ActiveDropBackground : DefaultDropBackground;
+            if (active)
+            {
+                DropBorder.BorderBrush = ActiveDropBorderBrush;
+                DropBorder.Background = ActiveDropBackground;
+                return;
+            }
+
+            if (ViewStyle == "CompactList")
+            {
+                DropBorder.BorderBrush = Brushes.Transparent;
+                DropBorder.Background = Brushes.Transparent;
+            }
+            else
+            {
+                DropBorder.BorderBrush = DefaultDropBorderBrush;
+                DropBorder.Background = DefaultDropBackground;
+            }
         }
 
         private void DropZone_DragEnter(object sender, DragEventArgs e)

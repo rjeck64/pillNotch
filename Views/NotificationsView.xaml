@@ -338,6 +338,8 @@
                             <StackPanel>
                                 <Border x:Name="RowBorder"
                                         Background="Transparent"
+                                        BorderBrush="Transparent"
+                                        BorderThickness="1"
                                         CornerRadius="7"
                                         Padding="6,4"
                                         Margin="0,0.5"
@@ -351,18 +353,21 @@
                                         </Grid.ColumnDefinitions>
 
                                         <!-- App Badge + Corner Unread Dot -->
-                                        <Grid Grid.Column="0"
+                                        <Grid x:Name="BadgeWrap"
+                                              Grid.Column="0"
                                               Width="22"
                                               Height="22"
                                               Margin="0,0,7,0"
                                               VerticalAlignment="Center">
-                                            <Border Width="20"
+                                            <Border x:Name="BadgeBox"
+                                                    Width="20"
                                                     Height="20"
                                                     CornerRadius="6"
                                                     Background="{Binding BadgeBackgroundBrush}"
                                                     HorizontalAlignment="Center"
                                                     VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding AppInitial}"
+                                                <TextBlock x:Name="BadgeInitialText"
+                                                           Text="{Binding AppInitial}"
                                                            Foreground="{Binding BadgeBrush}"
                                                            FontSize="9.5"
                                                            FontWeight="SemiBold"
@@ -388,15 +393,30 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
 
-                                                <TextBlock x:Name="TitleText"
-                                                           Grid.Column="0"
-                                                           Text="{Binding Title, Mode=OneWay}"
-                                                           Foreground="#D1D5DB"
-                                                           FontSize="9.6"
-                                                           FontWeight="Medium"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,8,0"/>
+                                                <DockPanel Grid.Column="0" LastChildFill="True" Margin="0,0,8,0">
+                                                    <TextBlock x:Name="TitleText"
+                                                               DockPanel.Dock="Left"
+                                                               Text="{Binding Title, Mode=OneWay}"
+                                                               Foreground="#D1D5DB"
+                                                               FontSize="9.6"
+                                                               FontWeight="Medium"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="CompactDashText"
+                                                               DockPanel.Dock="Left"
+                                                               Text=" — "
+                                                               Foreground="#45FFFFFF"
+                                                               FontSize="8.8"
+                                                               VerticalAlignment="Center"
+                                                               Visibility="Collapsed"/>
+                                                    <TextBlock x:Name="CompactBodyText"
+                                                               Text="{Binding Body, Mode=OneWay}"
+                                                               Foreground="#70FFFFFF"
+                                                               FontSize="8.8"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center"
+                                                               Visibility="Collapsed"/>
+                                                </DockPanel>
 
                                                 <StackPanel Grid.Column="1"
                                                             Orientation="Horizontal"
@@ -459,8 +479,52 @@
                                     <Setter TargetName="TitleText" Property="FontWeight" Value="SemiBold"/>
                                     <Setter TargetName="BodyLine" Property="Foreground" Value="#90FFFFFF"/>
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding ViewStyle, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="Compact">
+                                    <Setter TargetName="RowBorder" Property="Padding" Value="5,2.5"/>
+                                    <Setter TargetName="RowBorder" Property="Margin" Value="0"/>
+                                    <Setter TargetName="BadgeWrap" Property="Width" Value="17"/>
+                                    <Setter TargetName="BadgeWrap" Property="Height" Value="17"/>
+                                    <Setter TargetName="BadgeWrap" Property="Margin" Value="0,0,6,0"/>
+                                    <Setter TargetName="BadgeBox" Property="Width" Value="16"/>
+                                    <Setter TargetName="BadgeBox" Property="Height" Value="16"/>
+                                    <Setter TargetName="BadgeBox" Property="CornerRadius" Value="4.5"/>
+                                    <Setter TargetName="BadgeInitialText" Property="FontSize" Value="8.2"/>
+                                    <Setter TargetName="UnreadDot" Property="Width" Value="5"/>
+                                    <Setter TargetName="UnreadDot" Property="Height" Value="5"/>
+                                    <Setter TargetName="TitleText" Property="FontSize" Value="9"/>
+                                    <Setter TargetName="TitleText" Property="MaxWidth" Value="135"/>
+                                    <Setter TargetName="BodyLine" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="RowDivider" Property="Margin" Value="28,0,4,0"/>
+                                    <Setter TargetName="CompactDashText" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="CompactBodyText" Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding ViewStyle, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="Compact"/>
+                                        <Condition Binding="{Binding Body}" Value=""/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter TargetName="TitleText" Property="MaxWidth" Value="999"/>
+                                    <Setter TargetName="CompactDashText" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="CompactBodyText" Property="Visibility" Value="Collapsed"/>
+                                </MultiDataTrigger>
+                                <DataTrigger Binding="{Binding ViewStyle, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="Cards">
+                                    <Setter TargetName="RowBorder" Property="Background" Value="#0DFFFFFF"/>
+                                    <Setter TargetName="RowBorder" Property="BorderBrush" Value="#18FFFFFF"/>
+                                    <Setter TargetName="RowBorder" Property="CornerRadius" Value="8"/>
+                                    <Setter TargetName="RowBorder" Property="Padding" Value="6,4"/>
+                                    <Setter TargetName="RowBorder" Property="Margin" Value="0,1.5"/>
+                                    <Setter TargetName="RowDivider" Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding ViewStyle, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="Cards"/>
+                                        <Condition Binding="{Binding IsUnread}" Value="True"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter TargetName="RowBorder" Property="Background" Value="#1460A5FA"/>
+                                    <Setter TargetName="RowBorder" Property="BorderBrush" Value="#3260A5FA"/>
+                                </MultiDataTrigger>
                                 <Trigger SourceName="RowBorder" Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="RowBorder" Property="Background" Value="#12FFFFFF"/>
+                                    <Setter TargetName="RowBorder" Property="Background" Value="#14FFFFFF"/>
                                     <Setter TargetName="RowDivider" Property="Opacity" Value="0"/>
                                     <Setter TargetName="TimeText" Property="Visibility" Value="Hidden"/>
                                     <Setter TargetName="DismissBtn" Property="Visibility" Value="Visible"/>

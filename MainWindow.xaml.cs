@@ -350,6 +350,7 @@ namespace PillNotch
                     if (_overviewView == null)
                     {
                         _overviewView = new OverviewView(_mediaService);
+                        _overviewView.SetViewStyle(_settings.MusicViewStyle);
                         _overviewView.RetryLyricsRequested += RetryCurrentTrackLyrics;
                         _overviewView.SetAsianLyricsSourcesEnabled(_settings.EnableAsianLyricsSources);
                         _overviewView.ApplyMediaState(_mediaService.CurrentState);
@@ -366,6 +367,7 @@ namespace PillNotch
                     if (_systemStatsView == null)
                     {
                         _systemStatsView = new SystemStatsView();
+                        _systemStatsView.SetViewStyle(_settings.SystemStatsViewStyle);
                         _systemStatsView.ApplyHardwareSnapshot(_hardwareService.LatestSnapshot);
                     }
                     return _systemStatsView;
@@ -377,6 +379,7 @@ namespace PillNotch
                         {
                             PlaySoundOnFinish = _settings.PlaySoundOnTimerFinish
                         };
+                        _timerView.SetViewStyle(_settings.TimerViewStyle);
                         _timerView.TimerStateChanged += (isRunning, formatted, isFinished) =>
                         {
                             bool showTimer = isRunning || isFinished;
@@ -423,6 +426,7 @@ namespace PillNotch
                     if (_fileShelfView == null)
                     {
                         _fileShelfView = new FileShelfView();
+                        _fileShelfView.SetViewStyle(_settings.ShelfViewStyle);
                         if (_modalHoldHandler != null) _fileShelfView.BrowseStateChanged += _modalHoldHandler;
                     }
                     return _fileShelfView;
@@ -431,6 +435,7 @@ namespace PillNotch
                     if (_notesView == null)
                     {
                         _notesView = new NotesView();
+                        _notesView.SetViewStyle(_settings.NotesViewStyle);
                         if (_modalHoldHandler != null) _notesView.BrowseStateChanged += _modalHoldHandler;
                     }
                     return _notesView;
@@ -439,6 +444,7 @@ namespace PillNotch
                     if (_todoView == null)
                     {
                         _todoView = new TodoView();
+                        _todoView.SetViewStyle(_settings.TodoViewStyle);
                         _todoView.ActiveCountChanged += count =>
                         {
                             _cachedActiveTodoCount = count;
@@ -453,7 +459,11 @@ namespace PillNotch
                     return _todoView;
 
                 case "TabNotifications":
-                    _notificationsView ??= new NotificationsView(_notificationService);
+                    if (_notificationsView == null)
+                    {
+                        _notificationsView = new NotificationsView(_notificationService);
+                        _notificationsView.SetViewStyle(_settings.NotificationViewStyle);
+                    }
                     return _notificationsView;
 
                 default:
@@ -507,7 +517,18 @@ namespace PillNotch
 
         private void ApplyFeatureSettings()
         {
-            if (_timerView != null) _timerView.PlaySoundOnFinish = _settings.PlaySoundOnTimerFinish;
+            if (_timerView != null)
+            {
+                _timerView.PlaySoundOnFinish = _settings.PlaySoundOnTimerFinish;
+                _timerView.SetViewStyle(_settings.TimerViewStyle);
+            }
+            _overviewView?.SetViewStyle(_settings.MusicViewStyle);
+            _systemStatsView?.SetViewStyle(_settings.SystemStatsViewStyle);
+            _fileShelfView?.SetViewStyle(_settings.ShelfViewStyle);
+            _notesView?.SetViewStyle(_settings.NotesViewStyle);
+            _todoView?.SetViewStyle(_settings.TodoViewStyle);
+            _notificationsView?.SetViewStyle(_settings.NotificationViewStyle);
+
             _hardwareService.SetIntervalMs(_settings.MonitorIntervalMs);
             _overviewView?.SetAsianLyricsSourcesEnabled(_settings.EnableAsianLyricsSources);
             if (_lastAsianLyricsSetting.HasValue && _lastAsianLyricsSetting.Value != _settings.EnableAsianLyricsSources)

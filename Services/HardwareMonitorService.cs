@@ -170,7 +170,9 @@ namespace PillNotch.Services
         private static extern bool K32GetProcessMemoryInfo(IntPtr process, out PROCESS_MEMORY_COUNTERS ppsmemCounters, uint cb);
 
         private readonly CancellationTokenSource _cts = new();
-        private readonly SemaphoreSlim _wakeSignal = new(0, 1);
+        private readonly object _loopLock = new();
+        private CancellationTokenSource? _sleepCts;
+        private bool _wakeRequested;
         private readonly bool _isAdmin;
 
         private ISensorReader? _sensorReader;
@@ -213,41 +215,73 @@ namespace PillNotch.Services
         public void SetIntervalMs(int intervalMs)
         {
             _intervalMs = Math.Clamp(intervalMs, 500, 10000);
+            CancellationTokenSource? toCancel = null;
+            lock (_loopLock)
+            {
+                if (_demandMode != HardwareDemandMode.Paused)
+                {
+                    _wakeRequested = true;
+                    toCancel = _sleepCts;
+                }
+            }
+            CancelSleepSafe(toCancel);
         }
 
         public void SetDemandMode(HardwareDemandMode mode, bool triggerRefresh = true)
         {
-            var previous = _demandMode;
-            _demandMode = mode;
-
-            if (mode == HardwareDemandMode.Paused)
+            CancellationTokenSource? toCancel = null;
+            lock (_loopLock)
             {
-                return;
-            }
+                var previous = _demandMode;
+                _demandMode = mode;
 
-            if (_pollingTask == null)
-            {
-                Start();
-            }
-
-            if (triggerRefresh && (previous == HardwareDemandMode.Paused || mode > previous))
-            {
-                try
+                if (mode == HardwareDemandMode.Paused)
                 {
-                    if (_wakeSignal.CurrentCount == 0)
-                    {
-                        _wakeSignal.Release();
-                    }
+                    return;
                 }
-                catch { }
+
+                if (_pollingTask == null || _pollingTask.IsCompleted)
+                {
+                    StartLocked();
+                }
+
+                if (triggerRefresh && (previous == HardwareDemandMode.Paused || mode > previous))
+                {
+                    _wakeRequested = true;
+                    toCancel = _sleepCts;
+                }
             }
+
+            CancelSleepSafe(toCancel);
         }
 
         public void Start()
         {
-            if (_pollingTask != null) return;
+            lock (_loopLock)
+            {
+                StartLocked();
+            }
+        }
+
+        private void StartLocked()
+        {
+            if (_pollingTask != null && !_pollingTask.IsCompleted) return;
+            if (_cts.IsCancellationRequested) return;
 
             _pollingTask = Task.Run(() => PollingLoopAsync(_cts.Token), _cts.Token);
+        }
+
+        private static void CancelSleepSafe(CancellationTokenSource? cts)
+        {
+            if (cts == null) return;
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Sleep CTS was already completed and disposed cleanly on the loop thread.
+            }
         }
 
         private async Task PollingLoopAsync(CancellationToken ct)
@@ -258,19 +292,81 @@ namespace PillNotch.Services
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    var mode = _demandMode;
+                    HardwareDemandMode mode;
+                    CancellationTokenSource? linkedPauseCts = null;
+
+                    lock (_loopLock)
+                    {
+                        _wakeRequested = false;
+                        mode = _demandMode;
+                        if (mode == HardwareDemandMode.Paused)
+                        {
+                            linkedPauseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            _sleepCts = linkedPauseCts;
+                        }
+                    }
+
                     if (mode == HardwareDemandMode.Paused)
                     {
-                        await _wakeSignal.WaitAsync(ct).ConfigureAwait(false);
+                        try
+                        {
+                            await Task.Delay(Timeout.Infinite, linkedPauseCts!.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                        {
+                            // Woken cleanly by SetDemandMode transition out of Paused.
+                        }
+                        finally
+                        {
+                            lock (_loopLock)
+                            {
+                                if (_sleepCts == linkedPauseCts) _sleepCts = null;
+                            }
+                            linkedPauseCts!.Dispose();
+                        }
                         continue;
                     }
 
-                    SampleAndPublish(mode);
+                    try
+                    {
+                        SampleAndPublish(mode);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[HardwareMonitorService] Sample tick failed: {ex.Message}");
+                    }
 
-                    // Wait for either the next polling interval or an immediate wake signal.
-                    await Task.WhenAny(
-                        Task.Delay(_intervalMs, ct),
-                        _wakeSignal.WaitAsync(ct)).ConfigureAwait(false);
+                    CancellationTokenSource? linkedDelayCts;
+                    int delayMs;
+                    lock (_loopLock)
+                    {
+                        if (_wakeRequested || _demandMode == HardwareDemandMode.Paused)
+                        {
+                            _wakeRequested = false;
+                            continue;
+                        }
+
+                        delayMs = _intervalMs;
+                        linkedDelayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        _sleepCts = linkedDelayCts;
+                    }
+
+                    try
+                    {
+                        await Task.Delay(delayMs, linkedDelayCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        // Woken early by demand upgrade or interval update.
+                    }
+                    finally
+                    {
+                        lock (_loopLock)
+                        {
+                            if (_sleepCts == linkedDelayCts) _sleepCts = null;
+                        }
+                        linkedDelayCts.Dispose();
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -882,16 +978,10 @@ namespace PillNotch.Services
             _cts.Cancel();
             try
             {
-                if (_wakeSignal.CurrentCount == 0) _wakeSignal.Release();
-            }
-            catch { }
-            try
-            {
                 _pollingTask?.Wait(500);
             }
             catch { }
             _cts.Dispose();
-            _wakeSignal.Dispose();
             CleanupCounters();
         }
     }

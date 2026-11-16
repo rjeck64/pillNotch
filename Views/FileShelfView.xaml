@@ -16,6 +16,13 @@
             <Setter Property="Margin" Value="0,0,5,0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Style.Triggers>
+                <DataTrigger Binding="{Binding ViewStyle, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="CompactList">
+                    <Setter Property="Width" Value="56"/>
+                    <Setter Property="Height" Value="46"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderBrush" Value="Transparent"/>
+                    <Setter Property="Padding" Value="3,3"/>
+                </DataTrigger>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#22FFFFFF"/>
                     <Setter Property="BorderBrush" Value="#38FFFFFF"/>
