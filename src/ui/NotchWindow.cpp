@@ -97,6 +97,7 @@ bool NotchWindow::Create(HINSTANCE hInstance) {
     _netDownFmt = _d2d.CreateTextFormat(L"Segoe UI", 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
     _centeredSmallFmt = _d2d.CreateTextFormat(L"Segoe UI", 8.8f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
     _timerDigitalFmt = _d2d.CreateTextFormat(L"Segoe UI", 20.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
+    _collapsedTimerNumFmt = _d2d.CreateTextFormat(L"Segoe UI", 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
     DragAcceptFiles(_hwnd, TRUE);
     Win32Helper::HideFromAltTab(_hwnd);
@@ -229,6 +230,7 @@ void NotchWindow::Destroy() {
     _netDownFmt = nullptr;
     _centeredSmallFmt = nullptr;
     _timerDigitalFmt = nullptr;
+    _collapsedTimerNumFmt = nullptr;
     _cachedArtBitmap = nullptr;
     _cachedArtSig.clear();
 
@@ -418,10 +420,7 @@ void NotchWindow::GetTargetDimensions(IslandVisualState state, double& outW, dou
         return;
     }
     double cw = _settings.collapsedWidth;
-    int pendingTodos = 0;
-    for (const auto& t : _todos) if (!t.isDone) ++pendingTodos;
     int unreadNotifs = _settings.enableNotificationsModule ? _notif.UnreadCount() : 0;
-    bool showTodo = _settings.enableTodoModule && pendingTodos > 0;
     bool showNotif = unreadNotifs > 0;
     bool showTimer = _timerRunning || _timerFinished;
 
@@ -437,9 +436,11 @@ void NotchWindow::GetTargetDimensions(IslandVisualState state, double& outW, dou
         double desired = std::max(212.0, _collapsedBannerWidth + (isSynced ? 62.0 : 68.0) + timerChrome + notifChrome);
         double maxMediaW = (isSynced ? 286.0 : 256.0) + (showTimer ? 42.0 : 0.0);
         cw = std::max(cw, std::min(maxMediaW, desired));
-    } else if (showTimer || showNotif || showTodo) {
-        double idleNeed = 92.0 + (showTodo ? 36.0 : 0.0) + (showNotif ? 36.0 : 0.0) + (showTimer ? 58.0 : 0.0);
-        cw = std::max(cw, std::min(256.0, std::max(184.0, idleNeed)));
+    } else if (showTimer) {
+        double timerTargetW = _timerModeStopwatch
+            ? (_stopwatchElapsedSec >= 3600.0 ? 222.0 : (_stopwatchLaps.empty() ? 194.0 : 210.0))
+            : ((_timerRemainingSec >= 3599.0 || _timerPresetSec >= 3600) ? 206.0 : 188.0);
+        cw = std::max(cw, timerTargetW);
     }
     outW = std::min(_settings.expandedWidth, cw);
     outH = _settings.collapsedHeight;

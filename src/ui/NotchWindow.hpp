@@ -162,6 +162,7 @@ private:
     winrt::com_ptr<IDWriteTextFormat> _netDownFmt;
     winrt::com_ptr<IDWriteTextFormat> _centeredSmallFmt;
     winrt::com_ptr<IDWriteTextFormat> _timerDigitalFmt;
+    winrt::com_ptr<IDWriteTextFormat> _collapsedTimerNumFmt;
 
     // Native Core Services
     MediaControlService _media;

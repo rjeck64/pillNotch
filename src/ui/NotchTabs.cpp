@@ -682,25 +682,41 @@ void NotchWindow::PasteFilesOrTextToShelf() {
 }
 
 void NotchWindow::RenderAutoHideBezelDots(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float alpha, uint32_t) {
-    // Two cute blinking peeking eyes inside the top curved bezel lens with clear alert priority
+    // Two cute blinking peeking eyes inside the top curved bezel lens with per-eye color state
     bool hasMedia = _settings.enableMediaModule && _mediaState.hasSession && _mediaState.isPlaying;
     bool hasTimer = _timerRunning;
     bool hasNotif = _settings.enableNotificationsModule && _notif.UnreadCount() > 0;
+    int pendingTodos = 0;
+    if (_settings.enableTodoModule) {
+        for (const auto& t : _todos) if (!t.isDone) ++pendingTodos;
+    }
+    bool hasTodo = pendingTodos > 0;
 
-    D2D1_COLOR_F eyeCol = D2D1::ColorF(0.95f, 0.97f, 1.0f, 0.92f * alpha);
-    D2D1_COLOR_F glowCol = D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.28f * alpha);
+    D2D1_COLOR_F leftEyeCol = D2D1::ColorF(0.95f, 0.97f, 1.0f, 0.92f * alpha);
+    D2D1_COLOR_F rightEyeCol = leftEyeCol;
+    D2D1_COLOR_F leftGlowCol = D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.28f * alpha);
+    D2D1_COLOR_F rightGlowCol = leftGlowCol;
+
     if (_timerFinished) {
-        eyeCol = D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha);
-        glowCol = D2D1::ColorF(0.97f, 0.44f, 0.44f, 0.36f * alpha);
-    } else if (hasNotif) {
-        eyeCol = D2D1::ColorF(0.45f, 0.72f, 1.0f, alpha);
-        glowCol = D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.34f * alpha);
+        leftEyeCol = rightEyeCol = D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha);
+        leftGlowCol = rightGlowCol = D2D1::ColorF(0.97f, 0.44f, 0.44f, 0.36f * alpha);
     } else if (hasTimer) {
-        eyeCol = D2D1::ColorF(0.98f, 0.75f, 0.14f, alpha);
-        glowCol = D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.30f * alpha);
+        leftEyeCol = rightEyeCol = D2D1::ColorF(0.98f, 0.75f, 0.14f, alpha);
+        leftGlowCol = rightGlowCol = D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.30f * alpha);
     } else if (hasMedia) {
-        eyeCol = D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha);
-        glowCol = D2D1::ColorF(0.20f, 0.83f, 0.60f, 0.30f * alpha);
+        leftEyeCol = rightEyeCol = D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha);
+        leftGlowCol = rightGlowCol = D2D1::ColorF(0.20f, 0.83f, 0.60f, 0.30f * alpha);
+    } else if (hasTodo && hasNotif) {
+        leftEyeCol = D2D1::ColorF(0x34 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f, alpha);
+        leftGlowCol = D2D1::ColorF(0x34 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f, 0.36f * alpha);
+        rightEyeCol = D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, alpha);
+        rightGlowCol = D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.36f * alpha);
+    } else if (hasNotif) {
+        leftEyeCol = rightEyeCol = D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, alpha);
+        leftGlowCol = rightGlowCol = D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.36f * alpha);
+    } else if (hasTodo) {
+        leftEyeCol = rightEyeCol = D2D1::ColorF(0x34 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f, alpha);
+        leftGlowCol = rightGlowCol = D2D1::ColorF(0x34 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f, 0.36f * alpha);
     }
 
     float eyeW = 2.6f;
@@ -708,11 +724,10 @@ void NotchWindow::RenderAutoHideBezelDots(ID2D1DCRenderTarget* rt, float ox, flo
     float midX = ox + w * 0.5f + _eyeShiftX * 0.75f;
     float eyeY = oy + 3.8f - eyeH * 0.5f;
 
-    winrt::com_ptr<ID2D1SolidColorBrush> eyeBr, glowBr;
-    rt->CreateSolidColorBrush(eyeCol, eyeBr.put());
-    rt->CreateSolidColorBrush(glowCol, glowBr.put());
-
-    auto drawPeekEye = [&](float ex) {
+    auto drawPeekEye = [&](float ex, const D2D1_COLOR_F& ec, const D2D1_COLOR_F& gc) {
+        winrt::com_ptr<ID2D1SolidColorBrush> eyeBr, glowBr;
+        rt->CreateSolidColorBrush(ec, eyeBr.put());
+        rt->CreateSolidColorBrush(gc, glowBr.put());
         if (glowBr && _eyeScaleY > 0.35f) {
             rt->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(ex - 1.3f, eyeY - 1.0f, ex + eyeW + 1.3f, eyeY + eyeH + 1.0f), 2.3f, 2.3f),
@@ -724,8 +739,8 @@ void NotchWindow::RenderAutoHideBezelDots(ID2D1DCRenderTarget* rt, float ox, flo
                 eyeBr.get());
         }
     };
-    drawPeekEye(midX - 4.5f);
-    drawPeekEye(midX + 1.9f);
+    drawPeekEye(midX - 4.5f, leftEyeCol, leftGlowCol);
+    drawPeekEye(midX + 1.9f, rightEyeCol, rightGlowCol);
 }
 
 void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t accentArgb) {
@@ -770,7 +785,8 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
         // Right Timer countdown badge (when active concurrently with music) + 5-bar waveform
         float rightEdge = ox + w - 10.0f;
         if (showTimer) {
-            std::wstring rem = _timerModeStopwatch ? FormatSecondsClock(_stopwatchElapsedSec) : FormatSecondsClock(_timerRemainingSec);
+            double dispRem = _timerRunning ? std::ceil(std::max(0.0, _timerRemainingSec) - 0.02) : _timerRemainingSec;
+            std::wstring rem = _timerModeStopwatch ? FormatSecondsClock(_stopwatchElapsedSec) : FormatSecondsClock(dispRem);
             float timerW = std::max(34.0f, static_cast<float>(rem.size()) * 6.0f + 4.0f);
             winrt::com_ptr<ID2D1SolidColorBrush> tFg;
             rt->CreateSolidColorBrush(_timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : ArgbToColorF(accentArgb, alpha), tFg.put());
@@ -812,63 +828,133 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
         return;
     }
 
-    // Idle mode: Centered MascotEyesPanel shifted slightly away from heavy badge side so nothing overlaps
-    float leftOccW = (showTodo ? 33.0f : 0.0f) + (unreadNotif > 0 ? 33.0f : 0.0f);
-    float rightOccW = showTimer ? 48.0f : 0.0f;
-    float eyeNudge = std::clamp((leftOccW - rightOccW) * 0.40f, -24.0f, 24.0f);
+    // Timer / Stopwatch Live Activity Collapsed Mode (full capsule dedicated to timer, NO mascot eyes)
+    if (showTimer) {
+        D2D1_COLOR_F ringTrackCol = _timerFinished
+            ? D2D1::ColorF(0.55f, 0.16f, 0.18f, alpha)
+            : D2D1::ColorF(0x1E / 255.0f, 0x4B / 255.0f, 0x5F / 255.0f, alpha);
+        D2D1_COLOR_F ringArcCol = _timerFinished
+            ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha)
+            : D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha);
+        D2D1_COLOR_F labelCol = _timerFinished
+            ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha)
+            : D2D1::ColorF(0.76f, 0.80f, 0.87f, alpha);
+
+        // Left: Mini Circular Progress Ring (14x14) + centered core dot
+        float rCx = ox + 17.5f;
+        float rCy = oy + h * 0.5f;
+        float ringR = 6.2f;
+        float pct = _timerFinished ? 1.0f : (_timerModeStopwatch
+            ? static_cast<float>(std::clamp(std::fmod(_stopwatchElapsedSec, 60.0) / 60.0, 0.02, 1.0))
+            : (_timerPresetSec > 0 ? static_cast<float>(std::clamp(_timerRemainingSec / _timerPresetSec, 0.0, 1.0)) : 0.0f));
+
+        winrt::com_ptr<ID2D1SolidColorBrush> trBr, arcBr, lblBr, numBr, badgeBr;
+        rt->CreateSolidColorBrush(ringTrackCol, trBr.put());
+        rt->CreateSolidColorBrush(ringArcCol, arcBr.put());
+        rt->CreateSolidColorBrush(labelCol, lblBr.put());
+        rt->CreateSolidColorBrush(_timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), numBr.put());
+        rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, 0.88f * alpha), badgeBr.put());
+
+        if (trBr) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), ringR, ringR), trBr.get(), 1.9f);
+        if (pct > 0.01f && arcBr) {
+            winrt::com_ptr<ID2D1PathGeometry> arcGeom;
+            if (_d2d.BuildArcGeometry(rCx, rCy, ringR, -90.0f, std::min(359.7f, pct * 359.8f), arcGeom) && arcGeom) {
+                DrawRoundStrokedGeometry(rt, _d2d.Factory(), arcGeom.get(), arcBr.get(), 1.9f);
+            }
+        }
+        if (arcBr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), 1.9f, 1.9f), arcBr.get());
+
+        // Left-Center: Mode / Preset / Lap tag
+        std::wstring modeTag;
+        if (_timerFinished) {
+            modeTag = L"Selesai!";
+        } else if (_timerModeStopwatch) {
+            if (_stopwatchLaps.empty()) {
+                modeTag = L"Stopwatch";
+            } else {
+                wchar_t buf[32]{};
+                std::swprintf(buf, 32, L"Lap #%zu", _stopwatchLaps.size());
+                modeTag = buf;
+            }
+        } else {
+            if (_timerPresetSec == 1500) modeTag = L"Fokus";
+            else if (_timerPresetSec == 300) modeTag = L"Break";
+            else if (_timerPresetSec == 900) modeTag = L"Long";
+            else modeTag = L"Timer";
+        }
+
+        // Right: Crisp large tabular readout
+        double dispRem = _timerRunning ? std::ceil(std::max(0.0, _timerRemainingSec) - 0.02) : _timerRemainingSec;
+        std::wstring timeText = _timerModeStopwatch
+            ? FormatStopwatchTenths(_stopwatchElapsedSec)
+            : FormatClockPadded(dispRem);
+
+        float textLeft = rCx + ringR + 7.0f;
+        float numMaxW = _timerModeStopwatch ? (_stopwatchElapsedSec >= 3600.0 ? 86.0f : 72.0f) : ((dispRem >= 3600.0 || _timerPresetSec >= 3600) ? 74.0f : 56.0f);
+        float numLeft = ox + w - 12.0f - numMaxW;
+
+        if (_smallLeftFmt && lblBr && numLeft > textLeft + 18.0f) {
+            rt->DrawTextW(modeTag.c_str(), static_cast<UINT32>(modeTag.size()), _smallLeftFmt.get(),
+                D2D1::RectF(textLeft, oy + 0.5f, numLeft - 4.0f, oy + h - 0.5f),
+                (_timerModeStopwatch && !_stopwatchLaps.empty() && badgeBr) ? badgeBr.get() : lblBr.get());
+        }
+        IDWriteTextFormat* numFmt = _collapsedTimerNumFmt ? _collapsedTimerNumFmt.get() : _smallRightFmt.get();
+        if (numFmt && numBr) {
+            rt->DrawTextW(timeText.c_str(), static_cast<UINT32>(timeText.size()), numFmt,
+                D2D1::RectF(numLeft, oy, ox + w - 12.0f, oy + h), numBr.get());
+        }
+
+        // Subtle bottom hairline progress track inside the capsule
+        float barMargin = 18.0f;
+        if (w > barMargin * 2.0f + 24.0f) {
+            float bx0 = ox + barMargin;
+            float bw = w - barMargin * 2.0f;
+            float by = oy + h - 2.6f;
+            winrt::com_ptr<ID2D1SolidColorBrush> barTrackBr;
+            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * alpha), barTrackBr.put());
+            if (barTrackBr) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx0, by, bx0 + bw, by + 1.3f), 0.65f, 0.65f), barTrackBr.get());
+            if (pct > 0.01f && arcBr) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx0, by, bx0 + bw * pct, by + 1.3f), 0.65f, 0.65f), arcBr.get());
+            }
+        }
+        return;
+    }
+
+    // Idle mode: Centered Plain Mascot Eyes ONLY (no pill boxes!)
+    // White idle | Blue = Notification | Green = To-Do | Left Green + Right Blue = Both
+    bool hasNotif = unreadNotif > 0;
+    D2D1_COLOR_F greenEye = D2D1::ColorF(0x34 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f, alpha);
+    D2D1_COLOR_F blueEye  = D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, alpha);
+    D2D1_COLOR_F whiteEye = D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha);
+
+    D2D1_COLOR_F leftCol  = showTodo ? greenEye : (hasNotif ? blueEye : whiteEye);
+    D2D1_COLOR_F rightCol = hasNotif ? blueEye  : (showTodo ? greenEye : whiteEye);
+
+    auto glowFor = [&](const D2D1_COLOR_F& ec, float ga) {
+        bool isColored = showTodo || hasNotif;
+        return isColored
+            ? D2D1::ColorF(ec.r, ec.g, ec.b, ga * alpha)
+            : D2D1::ColorF(0.47f, 0.75f, 1.0f, ga * alpha);
+    };
+
     float eyeW = 4.2f;
     float eyeH = std::max(0.8f, 7.5f * _eyeScaleY);
     float eyeY = oy + (h - eyeH) * 0.5f;
-    float midX = ox + w * 0.5f + eyeNudge + _eyeShiftX;
+    float midX = ox + w * 0.5f + _eyeShiftX;
 
-    auto drawEyeWithGlow = [&](float ex) {
-        if (glowSoftBrush && _eyeScaleY > 0.35f) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex - 2.2f, eyeY - 2.2f, ex + eyeW + 2.2f, eyeY + eyeH + 2.2f), 4.0f, 4.0f), glowSoftBrush.get());
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex - 1.0f, eyeY - 1.0f, ex + eyeW + 1.0f, eyeY + eyeH + 1.0f), 3.0f, 3.0f), glowMidBrush.get());
+    auto drawColoredEye = [&](float ex, const D2D1_COLOR_F& ec) {
+        winrt::com_ptr<ID2D1SolidColorBrush> eBr, gSoft, gMid;
+        rt->CreateSolidColorBrush(ec, eBr.put());
+        rt->CreateSolidColorBrush(glowFor(ec, (showTodo || hasNotif) ? 0.28f : 0.22f), gSoft.put());
+        rt->CreateSolidColorBrush(glowFor(ec, (showTodo || hasNotif) ? 0.52f : 0.45f), gMid.put());
+        if (gSoft && gMid && _eyeScaleY > 0.35f) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex - 2.2f, eyeY - 2.2f, ex + eyeW + 2.2f, eyeY + eyeH + 2.2f), 4.0f, 4.0f), gSoft.get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex - 1.0f, eyeY - 1.0f, ex + eyeW + 1.0f, eyeY + eyeH + 1.0f), 3.0f, 3.0f), gMid.get());
         }
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex, eyeY, ex + eyeW, eyeY + eyeH), 2.1f, 2.1f), whiteBrush.get());
+        if (eBr) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex, eyeY, ex + eyeW, eyeY + eyeH), 2.1f, 2.1f), eBr.get());
     };
-    drawEyeWithGlow(midX - 6.1f);
-    drawEyeWithGlow(midX + 1.9f);
-
-    // Left compact pill badges (To-Do + Notification) exact MainWindow.xaml look
-    float bx = ox + 10.0f;
-    float by = oy + (h - 15.0f) * 0.5f;
-    if (showTodo && bx + 31.0f < midX - 8.0f) {
-        winrt::com_ptr<ID2D1SolidColorBrush> bg, br, fg;
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.83f, 0.60f, 0.14f * alpha), bg.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.83f, 0.60f, 0.30f * alpha), br.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.65f, 0.95f, 0.82f, alpha), fg.put());
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 29.0f, by + 15.0f), 7.0f, 7.0f), bg.get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 29.0f, by + 15.0f), 7.0f, 7.0f), br.get(), 0.85f);
-        DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CheckMark, bx + 4.0f, by + 3.2f, 8.5f, D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha), false, 1.35f);
-        wchar_t cnt[12]{}; swprintf_s(cnt, L"%d", std::min(99, pendingTodos));
-        if (_microFmt) rt->DrawTextW(cnt, static_cast<UINT32>(wcslen(cnt)), _microFmt.get(), D2D1::RectF(bx + 14.0f, by, bx + 27.0f, by + 15.0f), fg.get());
-        bx += 33.0f;
-    }
-
-    if (unreadNotif > 0 && bx + 30.0f < midX - 7.0f) {
-        winrt::com_ptr<ID2D1SolidColorBrush> bg, br, fg;
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.16f * alpha), bg.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.32f * alpha), br.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.75f, 0.86f, 0.99f, alpha), fg.put());
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 29.0f, by + 15.0f), 7.0f, 7.0f), bg.get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 29.0f, by + 15.0f), 7.0f, 7.0f), br.get(), 0.85f);
-        DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabNotifications, bx + 4.0f, by + 3.2f, 8.5f, D2D1::ColorF(0.58f, 0.77f, 0.99f, alpha), false, 1.2f);
-        wchar_t cnt[12]{}; swprintf_s(cnt, L"%d", std::min(99, unreadNotif));
-        if (_microFmt) rt->DrawTextW(cnt, static_cast<UINT32>(wcslen(cnt)), _microFmt.get(), D2D1::RectF(bx + 14.0f, by, bx + 27.0f, by + 15.0f), fg.get());
-    }
-
-    // Right timer countdown pill badge when running
-    if (showTimer) {
-        std::wstring rem = _timerModeStopwatch ? FormatSecondsClock(_stopwatchElapsedSec) : FormatSecondsClock(_timerRemainingSec);
-        winrt::com_ptr<ID2D1SolidColorBrush> tFg;
-        rt->CreateSolidColorBrush(_timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : ArgbToColorF(accentArgb, alpha), tFg.put());
-        if (_smallRightFmt && tFg) {
-            rt->DrawTextW(rem.c_str(), static_cast<UINT32>(rem.size()), _smallRightFmt.get(),
-                D2D1::RectF(midX + 10.0f, oy, ox + w - 12.0f, oy + h), tFg.get());
-        }
-    }
+    drawColoredEye(midX - 6.1f, leftCol);
+    drawColoredEye(midX + 1.9f, rightCol);
 }
 
 void NotchWindow::RenderNotificationPeek(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t) {
