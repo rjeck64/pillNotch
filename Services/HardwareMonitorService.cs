@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
-using LibreHardwareMonitor.Hardware;
+using Microsoft.Win32;
 
 namespace PillNotch.Services
 {
@@ -308,6 +308,7 @@ namespace PillNotch.Services
 
                     if (mode == HardwareDemandMode.Paused)
                     {
+                        CleanupCounters();
                         try
                         {
                             await Task.Delay(Timeout.Infinite, linkedPauseCts!.Token).ConfigureAwait(false);
@@ -397,19 +398,19 @@ namespace PillNotch.Services
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void EnsureLibreHardwareMonitorInitialized()
+        private void EnsureNativeGpuMonitorInitialized()
         {
             if (_sensorReader != null || _sensorInitAttempted) return;
             _sensorInitAttempted = true;
-            _sensorReader = CreateLibreSensorReader();
+            _sensorReader = CreateNativeGpuSensorReader();
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ISensorReader? CreateLibreSensorReader()
+        private static ISensorReader? CreateNativeGpuSensorReader()
         {
             try
             {
-                return new LibreSensorReader();
+                return new NativeGpuSensorReader();
             }
             catch
             {
@@ -423,7 +424,7 @@ namespace PillNotch.Services
 
             if (mode == HardwareDemandMode.FullMetrics)
             {
-                EnsureLibreHardwareMonitorInitialized();
+                EnsureNativeGpuMonitorInitialized();
             }
 
             double cpuPercent = ReadCpuPercent();
@@ -769,36 +770,63 @@ namespace PillNotch.Services
             return _sensorReader.ReadMetrics();
         }
 
-        private sealed class LibreSensorReader : ISensorReader
+        private sealed class NativeGpuSensorReader : ISensorReader
         {
-            private sealed class UpdateVisitor : IVisitor
+            private const int ErrorSuccess = 0;
+            private const uint DxgiAdapterFlagSoftware = 2;
+            private const int D3dkmtQueryTypeAdapter = 0;
+            private const int D3dkmtQueryTypeNode = 5;
+            private static readonly Guid IidDxgiFactory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
+
+            [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+            private delegate int EnumAdapters1Delegate(IntPtr factory, uint index, out IntPtr adapter);
+
+            [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+            private delegate int GetDesc1Delegate(IntPtr adapter, out DXGI_ADAPTER_DESC1 desc);
+
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            private struct DXGI_ADAPTER_DESC1
             {
-                public void VisitComputer(IComputer computer) => computer.Traverse(this);
-
-                public void VisitHardware(IHardware hardware)
-                {
-                    hardware.Update();
-                    foreach (var sub in hardware.SubHardware)
-                    {
-                        sub.Accept(this);
-                    }
-                }
-
-                public void VisitSensor(ISensor sensor) { }
-                public void VisitParameter(IParameter parameter) { }
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+                public string Description;
+                public uint VendorId;
+                public uint DeviceId;
+                public uint SubSysId;
+                public uint Revision;
+                public UIntPtr DedicatedVideoMemory;
+                public UIntPtr DedicatedSystemMemory;
+                public UIntPtr SharedSystemMemory;
+                public uint AdapterLuidLow;
+                public int AdapterLuidHigh;
+                public uint Flags;
             }
 
-            private readonly UpdateVisitor _visitor = new();
-            private Computer? _computer;
+            [DllImport("dxgi.dll")]
+            private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
 
-            public LibreSensorReader()
+            [DllImport("gdi32.dll")]
+            private static extern int D3DKMTQueryStatistics(IntPtr pData);
+
+            private sealed class GpuAdapterState
             {
-                _computer = new Computer
-                {
-                    IsCpuEnabled = true,
-                    IsGpuEnabled = true
-                };
-                _computer.Open();
+                public uint LuidLow { get; init; }
+                public int LuidHigh { get; init; }
+                public uint NodeCount { get; init; }
+                public long[] PrevRunningTime { get; init; } = Array.Empty<long>();
+            }
+
+            private readonly string _cpuName;
+            private readonly string _primaryGpuName;
+            private readonly List<GpuAdapterState> _adapters = new();
+            private IntPtr _queryBuffer;
+            private long _prevSampleTicks;
+
+            public NativeGpuSensorReader()
+            {
+                _cpuName = ReadCpuBrandName();
+                _queryBuffer = Marshal.AllocHGlobal(1024);
+                _primaryGpuName = DiscoverDxgiAndD3dKmtAdapters();
+                SampleBaseline();
             }
 
             public (
@@ -811,122 +839,198 @@ namespace PillNotch.Services
                 float? GpuClockMhz,
                 string GpuName) ReadMetrics()
             {
-                if (_computer == null) return (null, null, null, null, string.Empty, null, null, string.Empty);
+                double? gpuPercent = ReadD3dKmtGpuUtilizationPercent();
+                return (null, null, null, null, _cpuName, gpuPercent, null, _primaryGpuName);
+            }
 
-                float? cpuTemp = null;
-                float? gpuTemp = null;
-                float? cpuLoad = null;
-                float? cpuClockMhz = null;
-                string cpuName = string.Empty;
-                double? gpuPercent = null;
-                float? gpuClockMhz = null;
-                string gpuName = string.Empty;
+            private void SampleBaseline()
+            {
+                if (_queryBuffer == IntPtr.Zero || _adapters.Count == 0) return;
+
+                _prevSampleTicks = Stopwatch.GetTimestamp();
+                foreach (var adapter in _adapters)
+                {
+                    for (uint n = 0; n < adapter.NodeCount; n++)
+                    {
+                        adapter.PrevRunningTime[n] = ReadNodeRunningTime(adapter.LuidLow, adapter.LuidHigh, n);
+                    }
+                }
+            }
+
+            private double? ReadD3dKmtGpuUtilizationPercent()
+            {
+                if (_queryBuffer == IntPtr.Zero || _adapters.Count == 0) return null;
+
+                long nowTicks = Stopwatch.GetTimestamp();
+                double elapsedSec = (nowTicks - _prevSampleTicks) / (double)Stopwatch.Frequency;
+                _prevSampleTicks = nowTicks;
+
+                if (elapsedSec <= 0.01)
+                {
+                    return 0.0;
+                }
+
+                double elapsed100ns = elapsedSec * 10_000_000.0;
+                double maxNodePct = 0.0;
+                bool anyValid = false;
+
+                foreach (var adapter in _adapters)
+                {
+                    for (uint n = 0; n < adapter.NodeCount; n++)
+                    {
+                        long cur = ReadNodeRunningTime(adapter.LuidLow, adapter.LuidHigh, n);
+                        long prev = adapter.PrevRunningTime[n];
+                        adapter.PrevRunningTime[n] = cur;
+
+                        if (cur >= 0 && prev >= 0)
+                        {
+                            anyValid = true;
+                            long delta = cur - prev;
+                            if (delta > 0)
+                            {
+                                double pct = (delta / elapsed100ns) * 100.0;
+                                if (pct > maxNodePct) maxNodePct = pct;
+                            }
+                        }
+                    }
+                }
+
+                return anyValid ? Math.Clamp(maxNodePct, 0.0, 100.0) : null;
+            }
+
+            private long ReadNodeRunningTime(uint luidLow, int luidHigh, uint nodeId)
+            {
+                ZeroQueryBuffer();
+                int resultOffset = IntPtr.Size == 8 ? 24 : 16;
+                int nodeInputOffset = IntPtr.Size == 8 ? 800 : 792;
+
+                Marshal.WriteInt32(_queryBuffer, 0, D3dkmtQueryTypeNode);
+                Marshal.WriteInt32(_queryBuffer, 4, (int)luidLow);
+                Marshal.WriteInt32(_queryBuffer, 8, luidHigh);
+                Marshal.WriteInt32(_queryBuffer, nodeInputOffset, (int)nodeId);
+
+                return D3DKMTQueryStatistics(_queryBuffer) == ErrorSuccess
+                    ? Marshal.ReadInt64(_queryBuffer, resultOffset)
+                    : -1;
+            }
+
+            private uint QueryAdapterNodeCount(uint luidLow, int luidHigh)
+            {
+                ZeroQueryBuffer();
+                int resultOffset = IntPtr.Size == 8 ? 24 : 16;
+
+                Marshal.WriteInt32(_queryBuffer, 0, D3dkmtQueryTypeAdapter);
+                Marshal.WriteInt32(_queryBuffer, 4, (int)luidLow);
+                Marshal.WriteInt32(_queryBuffer, 8, luidHigh);
+
+                if (D3DKMTQueryStatistics(_queryBuffer) != ErrorSuccess) return 0;
+                uint nodes = (uint)Marshal.ReadInt32(_queryBuffer, resultOffset);
+                return Math.Clamp(nodes, 0u, 32u);
+            }
+
+            private void ZeroQueryBuffer()
+            {
+                for (int i = 0; i < 1024; i += 8)
+                {
+                    Marshal.WriteInt64(_queryBuffer, i, 0);
+                }
+            }
+
+            private string DiscoverDxgiAndD3dKmtAdapters()
+            {
+                IntPtr factory = IntPtr.Zero;
+                string bestName = string.Empty;
+                ulong bestVram = 0;
 
                 try
                 {
-                    _computer.Accept(_visitor);
-
-                    foreach (var hw in _computer.Hardware)
+                    Guid iid = IidDxgiFactory1;
+                    if (CreateDXGIFactory1(ref iid, out factory) != ErrorSuccess || factory == IntPtr.Zero)
                     {
-                        if (hw.HardwareType == HardwareType.Cpu)
+                        return string.Empty;
+                    }
+
+                    IntPtr vtable = Marshal.ReadIntPtr(factory);
+                    var enumAdapters1 = Marshal.GetDelegateForFunctionPointer<EnumAdapters1Delegate>(
+                        Marshal.ReadIntPtr(vtable, 12 * IntPtr.Size));
+
+                    for (uint i = 0; enumAdapters1(factory, i, out IntPtr adapter) == ErrorSuccess && adapter != IntPtr.Zero; i++)
+                    {
+                        try
                         {
-                            if (string.IsNullOrEmpty(cpuName)) cpuName = hw.Name;
+                            IntPtr adapterVtable = Marshal.ReadIntPtr(adapter);
+                            var getDesc1 = Marshal.GetDelegateForFunctionPointer<GetDesc1Delegate>(
+                                Marshal.ReadIntPtr(adapterVtable, 10 * IntPtr.Size));
 
-                            float? firstTemp = null;
-                            float? preferredTemp = null;
-                            double clockSum = 0;
-                            int clockCount = 0;
-
-                            foreach (var s in hw.Sensors)
+                            if (getDesc1(adapter, out var desc) == ErrorSuccess)
                             {
-                                if (!s.Value.HasValue) continue;
-                                float val = s.Value.Value;
+                                if ((desc.Flags & DxgiAdapterFlagSoftware) != 0) continue;
+                                string name = (desc.Description ?? string.Empty).Trim();
+                                if (string.IsNullOrEmpty(name)) continue;
 
-                                if (s.SensorType == SensorType.Temperature)
+                                ulong vram = desc.DedicatedVideoMemory.ToUInt64();
+                                if (string.IsNullOrEmpty(bestName) || vram > bestVram)
                                 {
-                                    firstTemp ??= val;
-                                    if (preferredTemp == null &&
-                                        (s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                                         s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
-                                         s.Name.Contains("Average", StringComparison.OrdinalIgnoreCase)))
+                                    bestName = name;
+                                    bestVram = vram;
+                                }
+
+                                uint nodeCount = QueryAdapterNodeCount(desc.AdapterLuidLow, desc.AdapterLuidHigh);
+                                if (nodeCount > 0)
+                                {
+                                    _adapters.Add(new GpuAdapterState
                                     {
-                                        preferredTemp = val;
-                                    }
+                                        LuidLow = desc.AdapterLuidLow,
+                                        LuidHigh = desc.AdapterLuidHigh,
+                                        NodeCount = nodeCount,
+                                        PrevRunningTime = new long[nodeCount]
+                                    });
                                 }
-                                else if (s.SensorType == SensorType.Load &&
-                                         cpuLoad == null &&
-                                         s.Name.Contains("Total", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    cpuLoad = val;
-                                }
-                                else if (s.SensorType == SensorType.Clock &&
-                                         val > 0 &&
-                                         !s.Name.Contains("Bus", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    clockSum += val;
-                                    clockCount++;
-                                }
-                            }
-
-                            cpuTemp ??= preferredTemp ?? firstTemp;
-                            if (clockCount > 0)
-                            {
-                                cpuClockMhz ??= (float)(clockSum / clockCount);
                             }
                         }
-                        else if (hw.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
+                        finally
                         {
-                            if (string.IsNullOrEmpty(gpuName)) gpuName = hw.Name;
-
-                            float? maxLoad = null;
-                            float? coreLoad = null;
-
-                            foreach (var s in hw.Sensors)
-                            {
-                                if (!s.Value.HasValue) continue;
-                                float val = s.Value.Value;
-
-                                if (s.SensorType == SensorType.Temperature && gpuTemp == null)
-                                {
-                                    gpuTemp = val;
-                                }
-                                else if (s.SensorType == SensorType.Clock &&
-                                         gpuClockMhz == null &&
-                                         val > 0 &&
-                                         s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    gpuClockMhz = val;
-                                }
-                                else if (s.SensorType == SensorType.Load)
-                                {
-                                    if (maxLoad == null || val > maxLoad.Value) maxLoad = val;
-                                    if (coreLoad == null && s.Name.Contains("GPU Core", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        coreLoad = val;
-                                    }
-                                }
-                            }
-
-                            if (coreLoad.HasValue || maxLoad.HasValue)
-                            {
-                                double clamped = Math.Clamp(coreLoad ?? maxLoad ?? 0f, 0, 100);
-                                gpuPercent = gpuPercent.HasValue ? Math.Max(gpuPercent.Value, clamped) : clamped;
-                            }
+                            Marshal.Release(adapter);
                         }
                     }
                 }
                 catch
                 {
-                    // Ignore transient sensor read issues.
+                    // Return whatever GPU info could be collected safely.
+                }
+                finally
+                {
+                    if (factory != IntPtr.Zero)
+                    {
+                        Marshal.Release(factory);
+                    }
                 }
 
-                return (cpuTemp, gpuTemp, cpuLoad, cpuClockMhz, cpuName, gpuPercent, gpuClockMhz, gpuName);
+                return bestName;
+            }
+
+            private static string ReadCpuBrandName()
+            {
+                try
+                {
+                    using var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+                    if (key?.GetValue("ProcessorNameString") is string raw && !string.IsNullOrWhiteSpace(raw))
+                    {
+                        return string.Join(' ', raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                    }
+                }
+                catch { }
+                return string.Empty;
             }
 
             public void Dispose()
             {
-                try { _computer?.Close(); } catch { }
-                _computer = null;
+                if (_queryBuffer != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(_queryBuffer);
+                    _queryBuffer = IntPtr.Zero;
+                }
+                _adapters.Clear();
             }
         }
 
@@ -934,6 +1038,7 @@ namespace PillNotch.Services
         {
             try { _sensorReader?.Dispose(); } catch { }
             _sensorReader = null;
+            _sensorInitAttempted = false;
         }
 
         public static bool CheckIsAdministrator()

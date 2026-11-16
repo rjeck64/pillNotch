@@ -728,6 +728,20 @@
 
                                 <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
+                                <CheckBox x:Name="LowRamSoftwareRenderCheckBox"
+                                          Style="{StaticResource SettingsSwitchStyle}"
+                                          local:SettingUi.SearchKeywords="ram hemat performa cpu render software low memory gpu driver"
+                                          ToolTip="Menghindari driver shader GPU WPF sehingga memangkas penggunaan RAM (~50 MB+)."
+                                          Checked="LowRamSoftwareRenderCheckBox_Changed"
+                                          Unchecked="LowRamSoftwareRenderCheckBox_Changed">
+                                    <StackPanel>
+                                        <TextBlock Text="Mode Render Hemat RAM (CPU Render)" Style="{StaticResource SettingTitleStyle}"/>
+                                        <TextBlock Text="Memangkas RAM (~50 MB+) dengan merender UI di CPU tanpa memuat driver DirectX GPU." Style="{StaticResource SettingSubTextStyle}"/>
+                                    </StackPanel>
+                                </CheckBox>
+
+                                <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
+
                                 <Grid local:SettingUi.SearchKeywords="shortcut hotkey global tombol cepat keyboard buka tutup ctrl alt">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -2421,7 +2435,7 @@
                                                Margin="0,0,0,12"/>
 
                                     <Border Background="#10131A" BorderBrush="#1E2432" BorderThickness="1" CornerRadius="7" Padding="11,9" Margin="0,0,0,10">
-                                        <TextBlock Text="• C# &amp; .NET 8 WPF + Native Win32 Tray &amp; Shell Interop&#x0a;• WinRT Media Control (SMTC) &amp; UserNotificationListener + wpndatabase.db&#x0a;• LibreHardwareMonitorLib (on-demand di tab Monitor), Core Audio &amp; WMI/DDC-CI Brightness&#x0a;• Sumber Lirik: LRCLIB, SimpMusic, Karalyr, Megalobiz, Lyrist, Lyrics.ovh, KuGou, NetEase"
+                                        <TextBlock Text="• C# &amp; .NET 8 WPF (Low-RAM Edition) + Native Win32 Tray &amp; Shell Interop&#x0a;• WinRT Media Control (SMTC) &amp; UserNotificationListener + wpndatabase.db&#x0a;• Native Win32 Monitor (Kernel32/PowrProf/PDH/DXGI), Core Audio &amp; WMI/DDC-CI Brightness&#x0a;• Sumber Lirik: LRCLIB, SimpMusic, Karalyr, Megalobiz, Lyrist, Lyrics.ovh, KuGou, NetEase"
                                                    Foreground="#CBD5E1"
                                                    FontSize="11.5"
                                                    LineHeight="18"

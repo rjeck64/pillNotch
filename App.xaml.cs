@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using PillNotch.Config;
 using PillNotch.Services;
 
@@ -13,7 +15,15 @@ namespace PillNotch
         private bool _ownsMutex;
         private TrayService? _trayService;
         private MainWindow? _mainWindow;
-        private NotchSettings _settings = new();
+        private NotchSettings _settings;
+
+        public App()
+        {
+            _settings = NotchSettings.Load();
+            RenderOptions.ProcessRenderMode = _settings.LowRamSoftwareRender
+                ? RenderMode.SoftwareOnly
+                : RenderMode.Default;
+        }
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -63,7 +73,6 @@ namespace PillNotch
                 return;
             }
 
-            _settings = NotchSettings.Load();
             _settings.Save();
 
             _mainWindow = new MainWindow(_settings);

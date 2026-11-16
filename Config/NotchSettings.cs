@@ -68,6 +68,7 @@ namespace PillNotch.Config
         public int HoverCollapseDelayMs { get; set; } = 250;
         public bool StartPinned { get; set; } = false;
         public bool AutoStartWithWindows { get; set; } = false;
+        public bool LowRamSoftwareRender { get; set; } = true;
 
         // General: Theme (Pure Jet Black Nusa Style)
         public string ThemeName { get; set; } = "Nusa Obsidian";
@@ -271,6 +272,7 @@ namespace PillNotch.Config
             CollapseDurationMs = def.CollapseDurationMs;
             HoverCollapseDelayMs = def.HoverCollapseDelayMs;
             StartPinned = def.StartPinned;
+            LowRamSoftwareRender = def.LowRamSoftwareRender;
             ThemeName = def.ThemeName;
             BackgroundHex = def.BackgroundHex;
             AccentHex = def.AccentHex;

@@ -280,6 +280,7 @@ namespace PillNotch
             ShowTopLineCheckBox.IsChecked = _settings.ShowAutoHideTopLine;
             StartPinnedCheckBox.IsChecked = _settings.StartPinned;
             AutoStartCheckBox.IsChecked = AutoStartService.IsEnabled() || _settings.AutoStartWithWindows;
+            LowRamSoftwareRenderCheckBox.IsChecked = _settings.LowRamSoftwareRender;
 
             ShowMediaCollapsedCheckBox.IsChecked = _settings.ShowMediaInCollapsedPill;
             EnableAsianLyricsCheckBox.IsChecked = _settings.EnableAsianLyricsSources;
@@ -978,10 +979,13 @@ namespace PillNotch
         private void UpdateAboutRuntimeInfo()
         {
             bool isAdmin = HardwareMonitorService.CheckIsAdministrator();
+            string renderModeLabel = _settings.LowRamSoftwareRender
+                ? "Hemat RAM (CPU Software Render)"
+                : "GPU Hardware Acceleration";
             AboutRuntimeStatusText.Text =
-                $"Hak akses: {(isAdmin ? "Administrator (Sensor suhu CPU aktif)" : "Standard User (Sensor suhu CPU perlu Admin)")}\n" +
+                $"Hak akses: {(isAdmin ? "Administrator" : "Standard User")}  •  Render: {renderModeLabel}\n" +
                 $"Folder konfigurasi: {NotchSettings.SettingsDirectory}";
-            AboutRunAdminButton.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
+            AboutRunAdminButton.Visibility = Visibility.Collapsed;
         }
 
         private void SidebarNav_Checked(object sender, RoutedEventArgs e)
@@ -1544,6 +1548,19 @@ namespace PillNotch
             GeneralSettingsChanged?.Invoke();
         }
 
+        private void LowRamSoftwareRenderCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing) return;
+            bool lowRam = LowRamSoftwareRenderCheckBox.IsChecked == true;
+            _settings.LowRamSoftwareRender = lowRam;
+            System.Windows.Media.RenderOptions.ProcessRenderMode = lowRam
+                ? System.Windows.Interop.RenderMode.SoftwareOnly
+                : System.Windows.Interop.RenderMode.Default;
+            _settings.Save();
+            UpdateAboutRuntimeInfo();
+            GeneralSettingsChanged?.Invoke();
+        }
+
         private void AutoStartCheckBox_Changed(object sender, RoutedEventArgs e)
         {
             if (_isInitializing) return;
@@ -1566,8 +1583,12 @@ namespace PillNotch
             _isCustomThemeMode = false;
             _isCustomSizeMode = false;
             _settings.ResetDefaults();
+            System.Windows.Media.RenderOptions.ProcessRenderMode = _settings.LowRamSoftwareRender
+                ? System.Windows.Interop.RenderMode.SoftwareOnly
+                : System.Windows.Interop.RenderMode.Default;
             _settings.Save();
             LoadControlsFromSettings();
+            UpdateAboutRuntimeInfo();
             GeneralSettingsChanged?.Invoke();
             FeatureSettingsChanged?.Invoke();
         }

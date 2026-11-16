@@ -5,12 +5,13 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
-using System.Xml.Linq;
 using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
 
@@ -696,18 +697,25 @@ namespace PillNotch.Services
             return items;
         }
 
+        private static readonly Regex ToastTextTagRegex = new(
+            @"<text(?:\s[^>]*)?>([\s\S]*?)</text>",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static bool TryExtractXmlTexts(string xml, out List<string> texts)
         {
             texts = new List<string>();
             try
             {
-                var doc = XDocument.Parse(xml);
-                texts = doc.Descendants()
-                    .Where(e => string.Equals(e.Name.LocalName, "text", StringComparison.OrdinalIgnoreCase))
-                    .Select(e => e.Value?.Trim())
-                    .Where(t => !string.IsNullOrWhiteSpace(t))
-                    .Cast<string>()
-                    .ToList();
+                foreach (Match match in ToastTextTagRegex.Matches(xml))
+                {
+                    string raw = match.Groups[1].Value;
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string decoded = WebUtility.HtmlDecode(raw).Trim();
+                    if (!string.IsNullOrEmpty(decoded))
+                    {
+                        texts.Add(decoded);
+                    }
+                }
                 return texts.Count > 0;
             }
             catch

@@ -1898,6 +1898,11 @@ namespace PillNotch
                 {
                     UpdateSyncedLyricDisplay(_mediaService.CurrentState);
                 }
+
+                if (!_isAutoHidden)
+                {
+                    ScheduleWorkingSetTrim(3500);
+                }
             }
 
             UpdateHardwareDemand();

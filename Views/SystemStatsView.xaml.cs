@@ -100,9 +100,8 @@ namespace PillNotch.Views
             var cpuAccent = ResolveSeverityBrush(snap.CpuPercent, CpuNormalBrush);
             ApplyMetricStyling(CpuText, CpuBar, CpuSparkLine, CpuSparkFill, CpuStatusDot, snap.CpuPercent, cpuAccent);
 
-            bool showAdminChip = !snap.CpuTempCelsius.HasValue && !snap.IsAdmin;
-            RunAdminButton.Visibility = showAdminChip ? Visibility.Visible : Visibility.Collapsed;
-            CpuStatusDot.Visibility = showAdminChip ? Visibility.Collapsed : Visibility.Visible;
+            RunAdminButton.Visibility = Visibility.Collapsed;
+            CpuStatusDot.Visibility = Visibility.Visible;
 
             if (snap.CpuTempCelsius.HasValue)
             {
@@ -286,7 +285,6 @@ namespace PillNotch.Views
             sb.Append($" · {snap.CpuPercent:0}%");
             if (snap.CpuClockGhz.HasValue) sb.Append($" · {snap.CpuClockGhz.Value:0.00} GHz");
             if (snap.CpuTempCelsius.HasValue) sb.Append($" · {snap.CpuTempCelsius.Value:0}°C");
-            else if (!snap.IsAdmin) sb.Append("\nSuhu CPU butuh mode Admin (klik chip 'Admin')");
 
             if (snap.TopCpuProcesses.Count > 0)
             {
