@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Win32;
-using WinForms = System.Windows.Forms;
+using PillNotch.Interop;
 
 namespace PillNotch.Services
 {
@@ -60,7 +60,22 @@ namespace PillNotch.Services
         private int _lastBrightnessPercent = -1;
         private int _pendingBrightnessTarget = -1;
         private int _brightnessWriteRunning;
-        private WinForms.PowerLineStatus _lastPowerLineStatus = WinForms.PowerLineStatus.Unknown;
+        private byte _lastAcLineStatus = 255;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEM_POWER_STATUS
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public uint BatteryLifeTime;
+            public uint BatteryFullLifeTime;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
 
         private bool _enableSystemOsd = true;
         private bool _takeOverVolumeKeys = true;
@@ -498,7 +513,10 @@ namespace PillNotch.Services
         {
             try
             {
-                _lastPowerLineStatus = WinForms.SystemInformation.PowerStatus.PowerLineStatus;
+                if (GetSystemPowerStatus(out var status))
+                {
+                    _lastAcLineStatus = status.ACLineStatus;
+                }
                 SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
             }
             catch { }
@@ -513,17 +531,17 @@ namespace PillNotch.Services
 
             try
             {
-                var status = WinForms.SystemInformation.PowerStatus;
-                if (status.PowerLineStatus == WinForms.PowerLineStatus.Unknown ||
-                    status.PowerLineStatus == _lastPowerLineStatus)
+                if (!GetSystemPowerStatus(out var status) ||
+                    (status.ACLineStatus != 0 && status.ACLineStatus != 1) ||
+                    status.ACLineStatus == _lastAcLineStatus)
                 {
                     return;
                 }
 
-                _lastPowerLineStatus = status.PowerLineStatus;
-                bool online = status.PowerLineStatus == WinForms.PowerLineStatus.Online;
-                int pct = Math.Clamp((int)Math.Round(status.BatteryLifePercent * 100f), 0, 100);
-                bool hasBattery = (status.BatteryChargeStatus & WinForms.BatteryChargeStatus.NoSystemBattery) == 0;
+                _lastAcLineStatus = status.ACLineStatus;
+                bool online = status.ACLineStatus == 1;
+                bool hasBattery = (status.BatteryFlag & 128) == 0 && status.BatteryLifePercent <= 100;
+                int pct = hasBattery ? Math.Clamp((int)status.BatteryLifePercent, 0, 100) : (online ? 100 : 0);
 
                 EmitOsd(new SystemOsdEvent
                 {
@@ -694,8 +712,7 @@ namespace PillNotch.Services
             if (GetWindowTextLength(hwnd) > 0) return false;
 
             if (!GetWindowRect(hwnd, out var rect)) return false;
-            var primary = WinForms.Screen.PrimaryScreen;
-            if (primary == null) return false;
+            if (!Win32Helper.TryGetPrimaryMonitorBounds(out var primary)) return false;
 
             int width = rect.Right - rect.Left;
             int height = rect.Bottom - rect.Top;
@@ -712,13 +729,13 @@ namespace PillNotch.Services
                 }
 
                 double winCenterX = (rect.Left + rect.Right) / 2.0;
-                double screenCenterX = primary.Bounds.Left + primary.Bounds.Width / 2.0;
+                double screenCenterX = primary.Left + primary.Width / 2.0;
                 if (Math.Abs(winCenterX - screenCenterX) > 100 * dpiScale)
                 {
                     return false;
                 }
 
-                if (rect.Bottom < primary.Bounds.Bottom - 200 * dpiScale)
+                if (rect.Bottom < primary.Bottom - 200 * dpiScale)
                 {
                     return false;
                 }
@@ -727,21 +744,18 @@ namespace PillNotch.Services
             {
                 if (FindWindowEx(hwnd, IntPtr.Zero, "DirectUIHWND", null) == IntPtr.Zero) return false;
                 if (width > 280 * dpiScale || height > 220 * dpiScale) return false;
-                if (rect.Left > primary.Bounds.Left + 200 * dpiScale || rect.Top > primary.Bounds.Top + 200 * dpiScale)
+                if (rect.Left > primary.Left + 200 * dpiScale || rect.Top > primary.Top + 200 * dpiScale)
                 {
                     return false;
                 }
             }
 
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == 0) return false;
-
-            using var proc = Process.GetProcessById((int)pid);
-            return string.Equals(proc.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(proc.ProcessName, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase);
+            string procName = Win32Helper.GetProcessNameForWindow(hwnd);
+            return string.Equals(procName, "explorer", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(procName, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static double GetWindowDpiScale(IntPtr hwnd, WinForms.Screen screen)
+        private static double GetWindowDpiScale(IntPtr hwnd, ScreenBounds screen)
         {
             try
             {
@@ -750,7 +764,7 @@ namespace PillNotch.Services
             }
             catch { }
 
-            return Math.Max(1.0, screen.Bounds.Width >= 2560 ? 1.5 : 1.0);
+            return Math.Max(1.0, screen.Width >= 2560 ? 1.5 : 1.0);
         }
 
         private void ScheduleFallbackHardwarePoll()

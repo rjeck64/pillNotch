@@ -13,6 +13,13 @@ set "DOTNET_WATCH_RESTART_ON_RUDE_EDIT=true"
 set "DOTNET_CMD=%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe"
 if not exist "%DOTNET_CMD%" set "DOTNET_CMD=dotnet"
 
+if /I "%~1"=="release" (
+    call :ensure_unlocked
+    echo Menjalankan PillNotch dalam mode Release ^(hemat RAM & tanpa Hot Reload^)...
+    "%DOTNET_CMD%" run -c Release --project "%~dp0PillNotch.csproj"
+    goto :eof
+)
+
 :start_watch
 call :ensure_unlocked
 

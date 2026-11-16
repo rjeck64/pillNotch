@@ -44,6 +44,16 @@ namespace PillNotch
 
         public static Brush? GetAccentSwatch(DependencyObject obj) => (Brush?)obj.GetValue(AccentSwatchProperty);
         public static void SetAccentSwatch(DependencyObject obj, Brush? value) => obj.SetValue(AccentSwatchProperty, value);
+
+        public static readonly DependencyProperty SearchKeywordsProperty =
+            DependencyProperty.RegisterAttached(
+                "SearchKeywords",
+                typeof(string),
+                typeof(SettingUi),
+                new PropertyMetadata(string.Empty));
+
+        public static string GetSearchKeywords(DependencyObject obj) => (string)obj.GetValue(SearchKeywordsProperty);
+        public static void SetSearchKeywords(DependencyObject obj, string value) => obj.SetValue(SearchKeywordsProperty, value);
     }
 
     public partial class SettingsWindow : Window
@@ -93,13 +103,25 @@ namespace PillNotch
 
         public void SelectSection(string section)
         {
+            if (SettingsSearchBox != null && !string.IsNullOrEmpty(SettingsSearchBox.Text))
+            {
+                SettingsSearchBox.Text = string.Empty;
+            }
+
             switch (section)
             {
+                case "AutoHide":
+                    NavAutoHide.IsChecked = true;
+                    break;
                 case "Tabs":
                     NavTabs.IsChecked = true;
                     break;
                 case "Features":
                     NavFeatures.IsChecked = true;
+                    break;
+                case "Notifications":
+                case "OSD":
+                    NavNotifications.IsChecked = true;
                     break;
                 case "About":
                     NavAbout.IsChecked = true;
@@ -782,13 +804,234 @@ namespace PillNotch
 
         private void SidebarNav_Checked(object sender, RoutedEventArgs e)
         {
-            if (GeneralPage == null || TabsPage == null || FeaturesPage == null || AboutPage == null) return;
+            if (GeneralPage == null || AutoHidePage == null || TabsPage == null ||
+                FeaturesPage == null || NotificationsPage == null || AboutPage == null)
+            {
+                return;
+            }
+
             if (sender is not RadioButton rb) return;
 
+            if (!string.IsNullOrEmpty(SettingsSearchBox.Text))
+            {
+                SettingsSearchBox.Text = string.Empty;
+            }
+
             GeneralPage.Visibility = rb.Name == "NavGeneral" ? Visibility.Visible : Visibility.Collapsed;
+            AutoHidePage.Visibility = rb.Name == "NavAutoHide" ? Visibility.Visible : Visibility.Collapsed;
             TabsPage.Visibility = rb.Name == "NavTabs" ? Visibility.Visible : Visibility.Collapsed;
             FeaturesPage.Visibility = rb.Name == "NavFeatures" ? Visibility.Visible : Visibility.Collapsed;
+            NotificationsPage.Visibility = rb.Name == "NavNotifications" ? Visibility.Visible : Visibility.Collapsed;
             AboutPage.Visibility = rb.Name == "NavAbout" ? Visibility.Visible : Visibility.Collapsed;
+            SettingsScrollViewer?.ScrollToHome();
+        }
+
+        private void SettingsWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.F &&
+                (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) == System.Windows.Input.ModifierKeys.Control)
+            {
+                SettingsSearchBox.Focus();
+                SettingsSearchBox.SelectAll();
+                e.Handled = true;
+            }
+            else if (e.Key == System.Windows.Input.Key.Escape && SettingsSearchBox.IsKeyboardFocusWithin && !string.IsNullOrEmpty(SettingsSearchBox.Text))
+            {
+                SettingsSearchBox.Text = string.Empty;
+                e.Handled = true;
+            }
+        }
+
+        private void SettingsSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            string query = SettingsSearchBox.Text ?? string.Empty;
+            bool hasText = !string.IsNullOrEmpty(query);
+            SettingsSearchPlaceholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
+            ClearSearchButton.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
+            ApplySettingsSearchFilter(query);
+        }
+
+        private void ClearSearch_Click(object sender, RoutedEventArgs e)
+        {
+            SettingsSearchBox.Text = string.Empty;
+            SettingsSearchBox.Focus();
+        }
+
+        private void ApplySettingsSearchFilter(string rawQuery)
+        {
+            if (GeneralPage == null || AutoHidePage == null || TabsPage == null ||
+                FeaturesPage == null || NotificationsPage == null || AboutPage == null)
+            {
+                return;
+            }
+
+            string[] tokens = (rawQuery ?? string.Empty)
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            bool isSearching = tokens.Length > 0;
+
+            var pages = new (RadioButton Nav, StackPanel Page)[]
+            {
+                (NavGeneral, GeneralPage),
+                (NavAutoHide, AutoHidePage),
+                (NavTabs, TabsPage),
+                (NavFeatures, FeaturesPage),
+                (NavNotifications, NotificationsPage),
+                (NavAbout, AboutPage)
+            };
+
+            int totalMatches = 0;
+
+            foreach (var (nav, page) in pages)
+            {
+                int pageVisibleCards = 0;
+
+                foreach (UIElement child in page.Children)
+                {
+                    if (child is Border card && card.Child is StackPanel cardStack)
+                    {
+                        var rowFlags = new List<bool>(cardStack.Children.Count);
+                        int cardMatches = 0;
+
+                        foreach (UIElement item in cardStack.Children)
+                        {
+                            string kw = SettingUi.GetSearchKeywords(item);
+                            if (!string.IsNullOrWhiteSpace(kw))
+                            {
+                                bool match = !isSearching || MatchesAllTokens(CollectSearchableText(item, kw), tokens);
+                                item.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+                                rowFlags.Add(match);
+                                if (match)
+                                {
+                                    cardMatches++;
+                                    totalMatches++;
+                                }
+                            }
+                            else
+                            {
+                                rowFlags.Add(false);
+                            }
+                        }
+
+                        // Pass 2: manage card title & smart divider visibility without leaving orphan dividers
+                        for (int i = 0; i < cardStack.Children.Count; i++)
+                        {
+                            UIElement item = cardStack.Children[i];
+                            if (item is Border div && div.Tag as string == "RowDivider")
+                            {
+                                if (!isSearching)
+                                {
+                                    div.Visibility = Visibility.Visible;
+                                }
+                                else
+                                {
+                                    bool anyBefore = false;
+                                    for (int b = i - 1; b >= 0; b--)
+                                    {
+                                        if (rowFlags[b]) { anyBefore = true; break; }
+                                    }
+                                    bool anyAfter = false;
+                                    for (int a = i + 1; a < rowFlags.Count; a++)
+                                    {
+                                        if (rowFlags[a]) { anyAfter = true; break; }
+                                    }
+                                    div.Visibility = (anyBefore && anyAfter) ? Visibility.Visible : Visibility.Collapsed;
+                                }
+                            }
+                            else if (item is TextBlock headerTb && headerTb.Tag as string == "CardTitle")
+                            {
+                                headerTb.Visibility = (!isSearching || cardMatches > 0) ? Visibility.Visible : Visibility.Collapsed;
+                            }
+                        }
+
+                        bool showCard = !isSearching || cardMatches > 0;
+                        card.Visibility = showCard ? Visibility.Visible : Visibility.Collapsed;
+                        if (showCard) pageVisibleCards++;
+                    }
+                    else if (child is Border nonCardBanner)
+                    {
+                        nonCardBanner.Visibility = isSearching ? Visibility.Collapsed : Visibility.Visible;
+                    }
+                }
+
+                // Update page title & subtitle visibility
+                foreach (UIElement child in page.Children)
+                {
+                    if (child is TextBlock tb)
+                    {
+                        if (tb.Tag as string == "PageSub")
+                        {
+                            tb.Visibility = isSearching ? Visibility.Collapsed : Visibility.Visible;
+                        }
+                        else
+                        {
+                            tb.Visibility = (!isSearching || pageVisibleCards > 0) ? Visibility.Visible : Visibility.Collapsed;
+                        }
+                    }
+                }
+
+                page.Visibility = isSearching
+                    ? (pageVisibleCards > 0 ? Visibility.Visible : Visibility.Collapsed)
+                    : (nav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed);
+            }
+
+            if (isSearching)
+            {
+                SearchResultStatusText.Text = totalMatches > 0
+                    ? $"Ditemukan {totalMatches} pengaturan cocok untuk \"{rawQuery!.Trim()}\""
+                    : $"Tidak ada hasil untuk \"{rawQuery!.Trim()}\"";
+                SearchResultStatusText.Visibility = Visibility.Visible;
+                SearchEmptyState.Visibility = totalMatches == 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            else
+            {
+                SearchResultStatusText.Visibility = Visibility.Collapsed;
+                SearchEmptyState.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private static bool MatchesAllTokens(string haystack, string[] tokens)
+        {
+            foreach (string token in tokens)
+            {
+                if (!haystack.Contains(token, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static string CollectSearchableText(DependencyObject root, string keywords)
+        {
+            var sb = new System.Text.StringBuilder(keywords);
+            sb.Append(' ');
+
+            void Walk(DependencyObject obj)
+            {
+                if (obj is TextBlock tb && !string.IsNullOrEmpty(tb.Text))
+                {
+                    sb.Append(tb.Text).Append(' ');
+                }
+                else if (obj is Button btn && btn.Content is string btnText)
+                {
+                    sb.Append(btnText).Append(' ');
+                }
+                else if (obj is FrameworkElement fe && fe.ToolTip is string tipText)
+                {
+                    sb.Append(tipText).Append(' ');
+                }
+
+                foreach (object child in LogicalTreeHelper.GetChildren(obj))
+                {
+                    if (child is DependencyObject depChild)
+                    {
+                        Walk(depChild);
+                    }
+                }
+            }
+
+            Walk(root);
+            return sb.ToString();
         }
 
         private void DisplayMode_Click(object sender, RoutedEventArgs e)

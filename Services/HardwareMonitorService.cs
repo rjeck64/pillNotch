@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net.NetworkInformation;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
@@ -11,6 +12,13 @@ using LibreHardwareMonitor.Hardware;
 
 namespace PillNotch.Services
 {
+    public enum HardwareDemandMode
+    {
+        Paused = 0,
+        BasicMetrics = 1,
+        FullMetrics = 2
+    }
+
     public sealed record ProcessUsageItem(string Name, double CpuPercent, double MemoryMb);
 
     public sealed class HardwareSnapshot
@@ -42,21 +50,17 @@ namespace PillNotch.Services
 
     public sealed class HardwareMonitorService : IDisposable
     {
-        private sealed class UpdateVisitor : IVisitor
+        private interface ISensorReader : IDisposable
         {
-            public void VisitComputer(IComputer computer) => computer.Traverse(this);
-
-            public void VisitHardware(IHardware hardware)
-            {
-                hardware.Update();
-                foreach (var sub in hardware.SubHardware)
-                {
-                    sub.Accept(this);
-                }
-            }
-
-            public void VisitSensor(ISensor sensor) { }
-            public void VisitParameter(IParameter parameter) { }
+            (
+                float? CpuTemp,
+                float? GpuTemp,
+                float? CpuLoadFallback,
+                float? CpuClockMhz,
+                string CpuName,
+                double? GpuPercent,
+                float? GpuClockMhz,
+                string GpuName) ReadMetrics();
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -112,12 +116,71 @@ namespace PillNotch.Services
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetSystemTimes(out long lpIdleTime, out long lpKernelTime, out long lpUserTime);
+
+        private const uint TH32CS_SNAPPROCESS = 0x00000002;
+        private static readonly IntPtr INVALID_HANDLE_VALUE = new(-1);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct PROCESSENTRY32W
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public UIntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExeFile;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_MEMORY_COUNTERS
+        {
+            public uint cb;
+            public uint PageFaultCount;
+            public UIntPtr PeakWorkingSetSize;
+            public UIntPtr WorkingSetSize;
+            public UIntPtr QuotaPeakPagedPoolUsage;
+            public UIntPtr QuotaPagedPoolUsage;
+            public UIntPtr QuotaPeakNonPagedPoolUsage;
+            public UIntPtr QuotaNonPagedPoolUsage;
+            public UIntPtr PagefileUsage;
+            public UIntPtr PeakPagefileUsage;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool K32GetProcessMemoryInfo(IntPtr process, out PROCESS_MEMORY_COUNTERS ppsmemCounters, uint cb);
+
         private readonly CancellationTokenSource _cts = new();
-        private readonly UpdateVisitor _visitor = new();
+        private readonly SemaphoreSlim _wakeSignal = new(0, 1);
         private readonly bool _isAdmin;
 
-        private PerformanceCounter? _cpuCounter;
-        private Computer? _computer;
+        private ISensorReader? _sensorReader;
+        private bool _sensorInitAttempted;
+        private bool _hasCpuTimesBaseline;
+        private long _prevSystemIdleTicks;
+        private long _prevSystemKernelTicks;
+        private long _prevSystemUserTicks;
+        private volatile HardwareDemandMode _demandMode = HardwareDemandMode.Paused;
+        private volatile int _lastFullTick;
         private long _prevRxBytes;
         private long _prevTxBytes;
         private bool _hasInitialNetSample;
@@ -152,6 +215,34 @@ namespace PillNotch.Services
             _intervalMs = Math.Clamp(intervalMs, 500, 10000);
         }
 
+        public void SetDemandMode(HardwareDemandMode mode, bool triggerRefresh = true)
+        {
+            var previous = _demandMode;
+            _demandMode = mode;
+
+            if (mode == HardwareDemandMode.Paused)
+            {
+                return;
+            }
+
+            if (_pollingTask == null)
+            {
+                Start();
+            }
+
+            if (triggerRefresh && (previous == HardwareDemandMode.Paused || mode > previous))
+            {
+                try
+                {
+                    if (_wakeSignal.CurrentCount == 0)
+                    {
+                        _wakeSignal.Release();
+                    }
+                }
+                catch { }
+            }
+        }
+
         public void Start()
         {
             if (_pollingTask != null) return;
@@ -161,17 +252,25 @@ namespace PillNotch.Services
 
         private async Task PollingLoopAsync(CancellationToken ct)
         {
-            InitializeCounters();
+            InitializeLightCounters();
 
             try
             {
-                // Initial sample right away (second sample gives accurate CPU & Net deltas).
-                SampleAndPublish();
-
                 while (!ct.IsCancellationRequested)
                 {
-                    await Task.Delay(_intervalMs, ct).ConfigureAwait(false);
-                    SampleAndPublish();
+                    var mode = _demandMode;
+                    if (mode == HardwareDemandMode.Paused)
+                    {
+                        await _wakeSignal.WaitAsync(ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    SampleAndPublish(mode);
+
+                    // Wait for either the next polling interval or an immediate wake signal.
+                    await Task.WhenAny(
+                        Task.Delay(_intervalMs, ct),
+                        _wakeSignal.WaitAsync(ct)).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -184,30 +283,14 @@ namespace PillNotch.Services
             }
         }
 
-        private void InitializeCounters()
+        private void InitializeLightCounters()
         {
-            try
+            if (GetSystemTimes(out long idle, out long kernel, out long user))
             {
-                _cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total");
-                _ = _cpuCounter.NextValue(); // Prime first reading.
-            }
-            catch
-            {
-                _cpuCounter = null;
-            }
-
-            try
-            {
-                _computer = new Computer
-                {
-                    IsCpuEnabled = true,
-                    IsGpuEnabled = true
-                };
-                _computer.Open();
-            }
-            catch
-            {
-                _computer = null;
+                _prevSystemIdleTicks = idle;
+                _prevSystemKernelTicks = kernel;
+                _prevSystemUserTicks = user;
+                _hasCpuTimesBaseline = true;
             }
 
             var initNet = ReadTotalNetworkBytes();
@@ -217,14 +300,47 @@ namespace PillNotch.Services
             _hasInitialNetSample = true;
         }
 
-        private void SampleAndPublish()
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void EnsureLibreHardwareMonitorInitialized()
+        {
+            if (_sensorReader != null || _sensorInitAttempted) return;
+            _sensorInitAttempted = true;
+            _sensorReader = CreateLibreSensorReader();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ISensorReader? CreateLibreSensorReader()
+        {
+            try
+            {
+                return new LibreSensorReader();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void SampleAndPublish(HardwareDemandMode mode)
         {
             _tickCount++;
 
+            if (mode == HardwareDemandMode.FullMetrics)
+            {
+                EnsureLibreHardwareMonitorInitialized();
+            }
+
             double cpuPercent = ReadCpuPercent();
             var (ramPercent, ramUsedGb, ramTotalGb) = ReadMemory();
-            var net = ReadNetworkDetails();
-            var hw = ReadHardwareMetrics();
+
+            (double downBps, double upBps, string label, string detail) net =
+                mode == HardwareDemandMode.FullMetrics
+                    ? ReadNetworkDetails()
+                    : (LatestSnapshot.DownloadBytesPerSec, LatestSnapshot.UploadBytesPerSec, LatestSnapshot.NetworkAdapterLabel, LatestSnapshot.NetworkAdapterDetail);
+
+            var hw = (mode == HardwareDemandMode.FullMetrics || _sensorReader != null)
+                ? ReadHardwareMetrics()
+                : (CpuTemp: (float?)null, GpuTemp: (float?)null, CpuLoadFallback: (float?)null, CpuClockMhz: (float?)null, CpuName: string.Empty, GpuPercent: (double?)null, GpuClockMhz: (float?)null, GpuName: string.Empty);
 
             if (cpuPercent <= 0 && hw.CpuLoadFallback.HasValue)
             {
@@ -233,11 +349,13 @@ namespace PillNotch.Services
 
             double? cpuClockGhz = hw.CpuClockMhz.HasValue && hw.CpuClockMhz.Value > 0
                 ? hw.CpuClockMhz.Value / 1000.0
-                : ReadCpuClockGhz();
+                : (mode == HardwareDemandMode.FullMetrics ? ReadCpuClockGhz() : LatestSnapshot.CpuClockGhz);
 
-            // Sample top processes on ticks 1, 2, and then every 2nd tick (~3s) to keep overhead near zero.
-            if (_tickCount <= 2 || _tickCount % 2 == 0)
+            // Sample processes only while System Stats tab is actively opened (and every 2nd tick)
+            if (mode == HardwareDemandMode.FullMetrics &&
+                (_lastFullTick == 0 || _tickCount - _lastFullTick >= 2))
             {
+                _lastFullTick = _tickCount;
                 UpdateTopProcesses();
             }
 
@@ -274,15 +392,32 @@ namespace PillNotch.Services
 
         private double ReadCpuPercent()
         {
-            if (_cpuCounter == null) return 0;
-            try
-            {
-                return _cpuCounter.NextValue();
-            }
-            catch
+            if (!GetSystemTimes(out long idle, out long kernel, out long user))
             {
                 return 0;
             }
+
+            if (!_hasCpuTimesBaseline)
+            {
+                _prevSystemIdleTicks = idle;
+                _prevSystemKernelTicks = kernel;
+                _prevSystemUserTicks = user;
+                _hasCpuTimesBaseline = true;
+                return 0;
+            }
+
+            long dIdle = idle - _prevSystemIdleTicks;
+            long dKernel = kernel - _prevSystemKernelTicks;
+            long dUser = user - _prevSystemUserTicks;
+
+            _prevSystemIdleTicks = idle;
+            _prevSystemKernelTicks = kernel;
+            _prevSystemUserTicks = user;
+
+            long total = dKernel + dUser;
+            if (total <= 0) return 0;
+
+            return Math.Clamp(((total - dIdle) / (double)total) * 100.0, 0.0, 100.0);
         }
 
         private static double? ReadCpuClockGhz()
@@ -328,78 +463,86 @@ namespace PillNotch.Services
             var nextCpuTicks = new Dictionary<int, long>();
             int procCount = 0;
 
-            Process[] procs;
-            try
-            {
-                procs = Process.GetProcesses();
-                procCount = procs.Length;
-            }
-            catch
+            IntPtr snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if (snapshot == INVALID_HANDLE_VALUE || snapshot == IntPtr.Zero)
             {
                 return;
             }
 
-            foreach (var p in procs)
+            try
             {
-                try
+                var pe = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+                if (Process32FirstW(snapshot, ref pe))
                 {
-                    int pid = p.Id;
-                    if (pid <= 4) continue;
-
-                    string name = p.ProcessName;
-                    if (string.IsNullOrWhiteSpace(name) ||
-                        name.Equals("Idle", StringComparison.OrdinalIgnoreCase) ||
-                        name.Equals("Memory Compression", StringComparison.OrdinalIgnoreCase))
+                    uint pmcSize = (uint)Marshal.SizeOf<PROCESS_MEMORY_COUNTERS>();
+                    do
                     {
-                        continue;
-                    }
+                        procCount++;
+                        int pid = (int)pe.th32ProcessID;
+                        if (pid <= 4) continue;
 
-                    double memMb = p.WorkingSet64 / (1024.0 * 1024.0);
-                    double cpuPct = 0;
-
-                    IntPtr handle = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
-                    if (handle != IntPtr.Zero)
-                    {
-                        try
+                        string exe = pe.szExeFile ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(exe)) continue;
+                        if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (GetProcessTimes(handle, out _, out _, out long kernelTicks, out long userTicks))
-                            {
-                                long totalTicks = kernelTicks + userTicks;
-                                nextCpuTicks[pid] = totalTicks;
+                            exe = exe[..^4];
+                        }
+                        if (string.IsNullOrWhiteSpace(exe) ||
+                            exe.Equals("Idle", StringComparison.OrdinalIgnoreCase) ||
+                            exe.Equals("Memory Compression", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
 
-                                if (elapsedTicks > 0 && _prevProcCpuTicks.TryGetValue(pid, out long prevTicks))
+                        double memMb = 0;
+                        double cpuPct = 0;
+                        IntPtr handle = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+                        if (handle != IntPtr.Zero)
+                        {
+                            try
+                            {
+                                var pmc = new PROCESS_MEMORY_COUNTERS { cb = pmcSize };
+                                if (K32GetProcessMemoryInfo(handle, out pmc, pmcSize))
                                 {
-                                    long delta = totalTicks - prevTicks;
-                                    if (delta > 0)
+                                    memMb = (double)pmc.WorkingSetSize.ToUInt64() / (1024.0 * 1024.0);
+                                }
+
+                                if (GetProcessTimes(handle, out _, out _, out long kernelTicks, out long userTicks))
+                                {
+                                    long totalTicks = kernelTicks + userTicks;
+                                    nextCpuTicks[pid] = totalTicks;
+
+                                    if (elapsedTicks > 0 && _prevProcCpuTicks.TryGetValue(pid, out long prevTicks))
                                     {
-                                        cpuPct = (delta / elapsedTicks) * 100.0;
+                                        long delta = totalTicks - prevTicks;
+                                        if (delta > 0)
+                                        {
+                                            cpuPct = (delta / elapsedTicks) * 100.0;
+                                        }
                                     }
                                 }
                             }
+                            finally
+                            {
+                                CloseHandle(handle);
+                            }
                         }
-                        finally
-                        {
-                            CloseHandle(handle);
-                        }
-                    }
 
-                    if (byName.TryGetValue(name, out var existing))
-                    {
-                        byName[name] = (existing.CpuPct + cpuPct, existing.MemMb + memMb);
+                        if (byName.TryGetValue(exe, out var existing))
+                        {
+                            byName[exe] = (existing.CpuPct + cpuPct, existing.MemMb + memMb);
+                        }
+                        else
+                        {
+                            byName[exe] = (cpuPct, memMb);
+                        }
                     }
-                    else
-                    {
-                        byName[name] = (cpuPct, memMb);
-                    }
+                    while (Process32NextW(snapshot, ref pe));
                 }
-                catch
-                {
-                    // Ignore exited processes.
-                }
-                finally
-                {
-                    p.Dispose();
-                }
+            }
+            finally
+            {
+                CloseHandle(snapshot);
             }
 
             _prevProcCpuTicks.Clear();
@@ -526,101 +669,175 @@ namespace PillNotch.Services
             float? GpuClockMhz,
             string GpuName) ReadHardwareMetrics()
         {
-            if (_computer == null) return (null, null, null, null, string.Empty, null, null, string.Empty);
+            if (_sensorReader == null) return (null, null, null, null, string.Empty, null, null, string.Empty);
+            return _sensorReader.ReadMetrics();
+        }
 
-            float? cpuTemp = null;
-            float? gpuTemp = null;
-            float? cpuLoad = null;
-            float? cpuClockMhz = null;
-            string cpuName = string.Empty;
-            double? gpuPercent = null;
-            float? gpuClockMhz = null;
-            string gpuName = string.Empty;
-
-            try
+        private sealed class LibreSensorReader : ISensorReader
+        {
+            private sealed class UpdateVisitor : IVisitor
             {
-                _computer.Accept(_visitor);
+                public void VisitComputer(IComputer computer) => computer.Traverse(this);
 
-                foreach (var hw in _computer.Hardware)
+                public void VisitHardware(IHardware hardware)
                 {
-                    if (hw.HardwareType == HardwareType.Cpu)
+                    hardware.Update();
+                    foreach (var sub in hardware.SubHardware)
                     {
-                        if (string.IsNullOrEmpty(cpuName)) cpuName = hw.Name;
-
-                        var tempSensors = hw.Sensors
-                            .Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue)
-                            .ToList();
-
-                        var preferred = tempSensors.FirstOrDefault(s =>
-                            s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                            s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
-                            s.Name.Contains("Average", StringComparison.OrdinalIgnoreCase));
-
-                        cpuTemp ??= preferred?.Value ?? tempSensors.FirstOrDefault()?.Value;
-
-                        var totalLoad = hw.Sensors.FirstOrDefault(s =>
-                            s.SensorType == SensorType.Load &&
-                            s.Name.Contains("Total", StringComparison.OrdinalIgnoreCase) &&
-                            s.Value.HasValue);
-
-                        cpuLoad ??= totalLoad?.Value;
-
-                        var clockSensors = hw.Sensors
-                            .Where(s => s.SensorType == SensorType.Clock &&
-                                        !s.Name.Contains("Bus", StringComparison.OrdinalIgnoreCase) &&
-                                        s.Value.HasValue &&
-                                        s.Value.Value > 0)
-                            .Select(s => s.Value!.Value)
-                            .ToList();
-                        if (clockSensors.Count > 0)
-                        {
-                            cpuClockMhz ??= clockSensors.Average();
-                        }
+                        sub.Accept(this);
                     }
-                    else if (hw.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
+                }
+
+                public void VisitSensor(ISensor sensor) { }
+                public void VisitParameter(IParameter parameter) { }
+            }
+
+            private readonly UpdateVisitor _visitor = new();
+            private Computer? _computer;
+
+            public LibreSensorReader()
+            {
+                _computer = new Computer
+                {
+                    IsCpuEnabled = true,
+                    IsGpuEnabled = true
+                };
+                _computer.Open();
+            }
+
+            public (
+                float? CpuTemp,
+                float? GpuTemp,
+                float? CpuLoadFallback,
+                float? CpuClockMhz,
+                string CpuName,
+                double? GpuPercent,
+                float? GpuClockMhz,
+                string GpuName) ReadMetrics()
+            {
+                if (_computer == null) return (null, null, null, null, string.Empty, null, null, string.Empty);
+
+                float? cpuTemp = null;
+                float? gpuTemp = null;
+                float? cpuLoad = null;
+                float? cpuClockMhz = null;
+                string cpuName = string.Empty;
+                double? gpuPercent = null;
+                float? gpuClockMhz = null;
+                string gpuName = string.Empty;
+
+                try
+                {
+                    _computer.Accept(_visitor);
+
+                    foreach (var hw in _computer.Hardware)
                     {
-                        if (string.IsNullOrEmpty(gpuName)) gpuName = hw.Name;
-
-                        var gpuTempSensor = hw.Sensors.FirstOrDefault(s =>
-                            s.SensorType == SensorType.Temperature && s.Value.HasValue);
-                        gpuTemp ??= gpuTempSensor?.Value;
-
-                        var gpuClockSensor = hw.Sensors.FirstOrDefault(s =>
-                            s.SensorType == SensorType.Clock &&
-                            s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) &&
-                            s.Value.HasValue &&
-                            s.Value.Value > 0);
-                        gpuClockMhz ??= gpuClockSensor?.Value;
-
-                        var gpuLoadSensors = hw.Sensors
-                            .Where(s => s.SensorType == SensorType.Load && s.Value.HasValue)
-                            .ToList();
-                        if (gpuLoadSensors.Count > 0)
+                        if (hw.HardwareType == HardwareType.Cpu)
                         {
-                            var coreLoad = gpuLoadSensors.FirstOrDefault(s =>
-                                s.Name.Contains("GPU Core", StringComparison.OrdinalIgnoreCase));
-                            double bestLoad = coreLoad?.Value ?? gpuLoadSensors.Max(s => s.Value ?? 0f);
-                            double clamped = Math.Clamp(bestLoad, 0, 100);
-                            gpuPercent = gpuPercent.HasValue ? Math.Max(gpuPercent.Value, clamped) : clamped;
+                            if (string.IsNullOrEmpty(cpuName)) cpuName = hw.Name;
+
+                            float? firstTemp = null;
+                            float? preferredTemp = null;
+                            double clockSum = 0;
+                            int clockCount = 0;
+
+                            foreach (var s in hw.Sensors)
+                            {
+                                if (!s.Value.HasValue) continue;
+                                float val = s.Value.Value;
+
+                                if (s.SensorType == SensorType.Temperature)
+                                {
+                                    firstTemp ??= val;
+                                    if (preferredTemp == null &&
+                                        (s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
+                                         s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
+                                         s.Name.Contains("Average", StringComparison.OrdinalIgnoreCase)))
+                                    {
+                                        preferredTemp = val;
+                                    }
+                                }
+                                else if (s.SensorType == SensorType.Load &&
+                                         cpuLoad == null &&
+                                         s.Name.Contains("Total", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    cpuLoad = val;
+                                }
+                                else if (s.SensorType == SensorType.Clock &&
+                                         val > 0 &&
+                                         !s.Name.Contains("Bus", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    clockSum += val;
+                                    clockCount++;
+                                }
+                            }
+
+                            cpuTemp ??= preferredTemp ?? firstTemp;
+                            if (clockCount > 0)
+                            {
+                                cpuClockMhz ??= (float)(clockSum / clockCount);
+                            }
+                        }
+                        else if (hw.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
+                        {
+                            if (string.IsNullOrEmpty(gpuName)) gpuName = hw.Name;
+
+                            float? maxLoad = null;
+                            float? coreLoad = null;
+
+                            foreach (var s in hw.Sensors)
+                            {
+                                if (!s.Value.HasValue) continue;
+                                float val = s.Value.Value;
+
+                                if (s.SensorType == SensorType.Temperature && gpuTemp == null)
+                                {
+                                    gpuTemp = val;
+                                }
+                                else if (s.SensorType == SensorType.Clock &&
+                                         gpuClockMhz == null &&
+                                         val > 0 &&
+                                         s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    gpuClockMhz = val;
+                                }
+                                else if (s.SensorType == SensorType.Load)
+                                {
+                                    if (maxLoad == null || val > maxLoad.Value) maxLoad = val;
+                                    if (coreLoad == null && s.Name.Contains("GPU Core", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        coreLoad = val;
+                                    }
+                                }
+                            }
+
+                            if (coreLoad.HasValue || maxLoad.HasValue)
+                            {
+                                double clamped = Math.Clamp(coreLoad ?? maxLoad ?? 0f, 0, 100);
+                                gpuPercent = gpuPercent.HasValue ? Math.Max(gpuPercent.Value, clamped) : clamped;
+                            }
                         }
                     }
                 }
-            }
-            catch
-            {
-                // Ignore transient sensor read issues.
+                catch
+                {
+                    // Ignore transient sensor read issues.
+                }
+
+                return (cpuTemp, gpuTemp, cpuLoad, cpuClockMhz, cpuName, gpuPercent, gpuClockMhz, gpuName);
             }
 
-            return (cpuTemp, gpuTemp, cpuLoad, cpuClockMhz, cpuName, gpuPercent, gpuClockMhz, gpuName);
+            public void Dispose()
+            {
+                try { _computer?.Close(); } catch { }
+                _computer = null;
+            }
         }
 
         private void CleanupCounters()
         {
-            try { _cpuCounter?.Dispose(); } catch { }
-            _cpuCounter = null;
-
-            try { _computer?.Close(); } catch { }
-            _computer = null;
+            try { _sensorReader?.Dispose(); } catch { }
+            _sensorReader = null;
         }
 
         public static bool CheckIsAdministrator()
@@ -665,10 +882,16 @@ namespace PillNotch.Services
             _cts.Cancel();
             try
             {
+                if (_wakeSignal.CurrentCount == 0) _wakeSignal.Release();
+            }
+            catch { }
+            try
+            {
                 _pollingTask?.Wait(500);
             }
             catch { }
             _cts.Dispose();
+            _wakeSignal.Dispose();
             CleanupCounters();
         }
     }

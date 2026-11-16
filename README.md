@@ -53,7 +53,7 @@ Aplikasi desktop ringan berbasis **C# + .NET 8 WPF** yang menghadirkan notch / p
    - **Smart Auto-Hide, Top-Bar Cursor Dodge & Aturan Per-Aplikasi** dengan 4 mode tampilan (`SmartAutoHide`, `TriggerOnly`, `HideFullscreenOnly`, `AlwaysVisible`): pada jendela **Maximized**, notch tetap santai terlihat selama Anda bekerja di area konten lalu melipat otomatis (**Top-Bar Dodge**, `AutoDodgeMaximizedTopBar`) begitu kursor naik mendekati baris tab/titlebar atas, menghilang total 100% di aplikasi **Fullscreen**, serta mendukung daftar pengecualian per aplikasi (**Jangan Sembunyikan** / **Selalu Sembunyikan**) via klik kanan notch atau Settings.
    - **Animasi Morphing Kurva Bezel Terpadu (`NotchBodyPath`)**: saat bersembunyi di mode non-fullscreen, bentuk notch menyusut kontinu menjadi kurva lensa hitam tipis rata bezel atas disertai rim tipis (`AutoHideLensRim`) dan titik status aktivitas (`AutoHideDotsPanel`); menyentuh lengkungan bezel atau hotkey langsung memekarkannya mulus kembali ke mode `Expanded`.
    - **Tab & Urutan Kustom (`TabOrder`)**: atur urutan ikon tab pada dock bawah notch, aktif/nonaktifkan modul sesuai kebutuhan, lihat pratinjau langsung urutan dock, dan pilih preset **Urutan Saran** (`Musik → Notifikasi → To-Do → Timer → Shortcut → Catatan → Monitor Sistem`) atau **Urutan Klasik**.
-   - **Jendela Settings Modern**: dilengkapi sorotan pilihan aktif di seluruh grup opsi, sakelar toggle bergaya Fluent tanpa teks terpotong, serta tooltip penjelasan di setiap pengaturan.
+   - **Jendela Settings Minimalis & Pencarian Live**: terbagi menjadi 6 kategori ringkas (**Tampilan & Sistem**, **Auto-Hide & Aplikasi**, **Tab & Urutan**, **Modul & Fitur**, **Notifikasi & OSD**, **Tentang**), dilengkapi bar pencarian real-time (`Ctrl+F`), akses langsung toggle **Windows Startup**, sorotan pilihan aktif, dan tooltip penjelasan di setiap pengaturan.
    - **Hotkey Global** yang dapat dikonfigurasi (default `Ctrl+Alt+N`, pilihan lain `Ctrl+Shift+Space`, `` Alt+` ``, atau Nonaktif).
    - Menu **System Tray** menyertakan toggle cepat **Auto-Hide Cerdas**, dan jendela **Settings** terpisah menyimpan preferensi ke `%AppData%\PillNotch\settings.json`.
 
@@ -117,8 +117,9 @@ Jalankan `dev.bat` langsung, atau jalankan perintah berikut di PowerShell:
 dotnet watch run --project .\PillNotch.csproj
 ```
 
-### Build & Jalankan Standar
+### Mode Harian / Hemat RAM (Release)
+Jalankan `dev.bat release`, atau jalankan perintah berikut di PowerShell:
+
 ```powershell
-dotnet build .\PillNotch.csproj
-dotnet run --project .\PillNotch.csproj
+dotnet run -c Release --project .\PillNotch.csproj
 ```

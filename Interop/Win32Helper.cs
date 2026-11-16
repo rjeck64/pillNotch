@@ -5,10 +5,19 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Interop;
-using WinForms = System.Windows.Forms;
 
 namespace PillNotch.Interop
 {
+    public readonly struct ScreenBounds
+    {
+        public int Left { get; init; }
+        public int Top { get; init; }
+        public int Width { get; init; }
+        public int Height { get; init; }
+        public int Right => Left + Width;
+        public int Bottom => Top + Height;
+    }
+
     public readonly struct WindowObstructionState
     {
         public bool IsFullscreen { get; init; }
@@ -33,7 +42,10 @@ namespace PillNotch.Interop
         private const int DWMWA_CLOAKED = 14;
         private const int DWMWA_USE_IMMUTABLE_DARK_MODE = 20;
 
+        private const uint MONITOR_DEFAULTTOPRIMARY = 1;
         private const uint MONITOR_DEFAULTTONEAREST = 2;
+        private const int SM_CXSCREEN = 0;
+        private const int SM_CYSCREEN = 1;
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOZORDER = 0x0004;
@@ -139,13 +151,12 @@ namespace PillNotch.Interop
             double screenTopDip = 0;
             double screenWidthDip = SystemParameters.PrimaryScreenWidth;
 
-            var primary = WinForms.Screen.PrimaryScreen;
             var source = PresentationSource.FromVisual(window);
-            if (primary != null && source?.CompositionTarget != null)
+            if (TryGetPrimaryMonitorBounds(out var primary) && source?.CompositionTarget != null)
             {
                 var transformFromDevice = source.CompositionTarget.TransformFromDevice;
-                var topLeftDip = transformFromDevice.Transform(new Point(primary.Bounds.Left, primary.Bounds.Top));
-                var sizeDip = transformFromDevice.Transform(new Vector(primary.Bounds.Width, primary.Bounds.Height));
+                var topLeftDip = transformFromDevice.Transform(new Point(primary.Left, primary.Top));
+                var sizeDip = transformFromDevice.Transform(new Vector(primary.Width, primary.Height));
 
                 screenLeftDip = topLeftDip.X;
                 screenTopDip = topLeftDip.Y;
@@ -154,6 +165,96 @@ namespace PillNotch.Interop
 
             window.Left = screenLeftDip + (screenWidthDip - window.Width) / 2.0;
             window.Top = screenTopDip + topOffsetDip;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetProcessWorkingSetSizeEx(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize, uint flags);
+
+        public static bool TryGetPrimaryMonitorBounds(out ScreenBounds bounds)
+        {
+            IntPtr hMon = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))
+            {
+                int w = mi.rcMonitor.Right - mi.rcMonitor.Left;
+                int h = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
+                if (w > 0 && h > 0)
+                {
+                    bounds = new ScreenBounds
+                    {
+                        Left = mi.rcMonitor.Left,
+                        Top = mi.rcMonitor.Top,
+                        Width = w,
+                        Height = h
+                    };
+                    return true;
+                }
+            }
+
+            int cx = GetSystemMetrics(SM_CXSCREEN);
+            int cy = GetSystemMetrics(SM_CYSCREEN);
+            if (cx > 0 && cy > 0)
+            {
+                bounds = new ScreenBounds { Left = 0, Top = 0, Width = cx, Height = cy };
+                return true;
+            }
+
+            bounds = default;
+            return false;
+        }
+
+        public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
+
+        public static bool TryGetWindowBounds(IntPtr hwnd, out ScreenBounds bounds)
+        {
+            if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out var r))
+            {
+                bounds = new ScreenBounds
+                {
+                    Left = r.Left,
+                    Top = r.Top,
+                    Width = r.Right - r.Left,
+                    Height = r.Bottom - r.Top
+                };
+                return true;
+            }
+            bounds = default;
+            return false;
+        }
+
+        public static bool TryGetCursorPosition(out int x, out int y)
+        {
+            if (GetCursorPos(out var pt))
+            {
+                x = pt.X;
+                y = pt.Y;
+                return true;
+            }
+            x = 0;
+            y = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// Softly hints Windows to trim unused cold pages from active working set when idle/hidden.
+        /// </summary>
+        public static void TrimProcessWorkingSet()
+        {
+            try
+            {
+                SetProcessWorkingSetSizeEx(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1), 0);
+            }
+            catch { }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -370,8 +471,7 @@ namespace PillNotch.Interop
         /// </summary>
         public static bool IsCursorInTopCenterTriggerZone(Window referenceWindow, double halfWidthDip = 95, double triggerHeightDip = 5)
         {
-            var primary = WinForms.Screen.PrimaryScreen;
-            if (primary == null || !GetCursorPos(out var pt)) return false;
+            if (!TryGetPrimaryMonitorBounds(out var primary) || !GetCursorPos(out var pt)) return false;
 
             double scaleX = 1.0;
             double scaleY = 1.0;
@@ -384,8 +484,8 @@ namespace PillNotch.Interop
 
             double halfW = Math.Max(48.0, halfWidthDip * scaleX);
             double triggerH = Math.Max(4.0, triggerHeightDip * scaleY);
-            double centerX = primary.Bounds.Left + (primary.Bounds.Width / 2.0);
-            double topY = primary.Bounds.Top;
+            double centerX = primary.Left + (primary.Width / 2.0);
+            double topY = primary.Top;
 
             return pt.Y >= topY - 1 &&
                    pt.Y <= topY + triggerH &&
@@ -429,8 +529,7 @@ namespace PillNotch.Interop
                 };
             }
 
-            var primary = WinForms.Screen.PrimaryScreen;
-            if (primary == null) return default;
+            if (!TryGetPrimaryMonitorBounds(out var primary)) return default;
 
             double scaleX = 1.0;
             double scaleY = 1.0;
@@ -444,15 +543,15 @@ namespace PillNotch.Interop
             bool cursorInTopHeaderBand = false;
             if (GetCursorPos(out var cursorPt))
             {
-                double headerBottomPx = primary.Bounds.Top + Math.Max(20.0, topHeaderBandDip * scaleY);
+                double headerBottomPx = primary.Top + Math.Max(20.0, topHeaderBandDip * scaleY);
                 cursorInTopHeaderBand =
-                    cursorPt.X >= primary.Bounds.Left &&
-                    cursorPt.X <= primary.Bounds.Right &&
-                    cursorPt.Y >= primary.Bounds.Top - 2 &&
+                    cursorPt.X >= primary.Left &&
+                    cursorPt.X <= primary.Right &&
+                    cursorPt.Y >= primary.Top - 2 &&
                     cursorPt.Y <= headerBottomPx;
             }
 
-            double centerX = primary.Bounds.Left + (primary.Bounds.Width / 2.0);
+            double centerX = primary.Left + (primary.Width / 2.0);
             double bandHalfPx = notchBandHalfWidthDip * scaleX;
 
             if (IsPrimaryMonitorFullscreenCandidate(fg, selfHwnd, primary, shBusy, out bool fgFullscreen) && fgFullscreen)
@@ -522,7 +621,7 @@ namespace PillNotch.Interop
         private static bool IsPrimaryMonitorFullscreenCandidate(
             IntPtr hWnd,
             IntPtr selfHwnd,
-            WinForms.Screen primary,
+            ScreenBounds primary,
             bool shBusy,
             out bool isFullscreen)
         {
@@ -544,8 +643,8 @@ namespace PillNotch.Interop
                 return false;
             }
 
-            if (Math.Abs(mi.rcMonitor.Left - primary.Bounds.Left) > 4 ||
-                Math.Abs(mi.rcMonitor.Top - primary.Bounds.Top) > 4)
+            if (Math.Abs(mi.rcMonitor.Left - primary.Left) > 4 ||
+                Math.Abs(mi.rcMonitor.Top - primary.Top) > 4)
             {
                 return false;
             }
@@ -598,7 +697,7 @@ namespace PillNotch.Interop
         private static bool IsVisibleAppCoveringTopCenter(
             IntPtr hWnd,
             IntPtr selfHwnd,
-            WinForms.Screen primary,
+            ScreenBounds primary,
             double centerX,
             double bandHalfPx,
             double scaleY)
@@ -626,8 +725,8 @@ namespace PillNotch.Interop
                 return false;
             }
 
-            if (Math.Abs(mi.rcMonitor.Left - primary.Bounds.Left) > 4 ||
-                Math.Abs(mi.rcMonitor.Top - primary.Bounds.Top) > 4)
+            if (Math.Abs(mi.rcMonitor.Left - primary.Left) > 4 ||
+                Math.Abs(mi.rcMonitor.Top - primary.Top) > 4)
             {
                 return false;
             }

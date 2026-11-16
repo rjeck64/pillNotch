@@ -38,6 +38,7 @@ namespace PillNotch
         private readonly DispatcherTimer _collapsedEqTimer;
         private readonly DispatcherTimer _lyricsTickTimer;
         private readonly DispatcherTimer _visibilityTimer;
+        private readonly DispatcherTimer _trimMemoryTimer;
 
         private readonly MediaControlService _mediaService;
         private readonly LyricsService _lyricsService;
@@ -45,19 +46,56 @@ namespace PillNotch
         private readonly NotificationListenerService _notificationService;
         private readonly SystemOsdService _systemOsdService;
 
-        private readonly OverviewView _overviewView;
-        private readonly SystemStatsView _systemStatsView;
-        private readonly TimerView _timerView;
-        private readonly FileShelfView _fileShelfView;
-        private readonly NotesView _notesView;
-        private readonly TodoView _todoView;
-        private readonly NotificationsView _notificationsView;
+        private OverviewView? _overviewView;
+        private SystemStatsView? _systemStatsView;
+        private TimerView? _timerView;
+        private FileShelfView? _fileShelfView;
+        private NotesView? _notesView;
+        private TodoView? _todoView;
+        private NotificationsView? _notificationsView;
+        private Action<bool>? _modalHoldHandler;
+        private int _cachedActiveTodoCount;
 
-        private readonly Dictionary<string, (Button Button, UserControl Page)> _tabRegistry;
+        private readonly Dictionary<string, Button> _tabButtonRegistry;
         private readonly List<string> _orderedTabKeys = new();
-        private UserControl[] _pages = Array.Empty<UserControl>();
+        private UserControl?[] _pages = Array.Empty<UserControl?>();
         private int _currentPageIndex = 0;
         private string _currentTabKey = "TabMusic";
+
+        // Frozen brushes reused across timers/tabs to keep heap allocations at zero
+        private static readonly SolidColorBrush ActiveTabBgBrush = FreezeBrush(0x28, 0xFF, 0xFF, 0xFF);
+        private static readonly SolidColorBrush InactiveTabFgBrush = FreezeBrush(0x5A, 0xFF, 0xFF, 0xFF);
+        private static readonly SolidColorBrush AlertRedBrush = FreezeBrush(0xFF, 0xF8, 0x71, 0x71);
+        private static readonly SolidColorBrush TimerAmberBrush = FreezeBrush(0xFF, 0xFB, 0xBF, 0x24);
+        private static readonly SolidColorBrush LensNotifRimBrush = FreezeBrush(0xA8, 0x60, 0xA5, 0xFA);
+        private static readonly SolidColorBrush LensDefaultRimBrush = FreezeBrush(0x38, 0xFF, 0xFF, 0xFF);
+        private static readonly SolidColorBrush PinInactiveBgBrush = FreezeBrush(0x14, 0xFF, 0xFF, 0xFF);
+        private static readonly SolidColorBrush PinInactiveFgBrush = FreezeBrush(0xFF, 0x9C, 0xA3, 0xAF);
+        private static readonly SolidColorBrush PinActiveFillBrush = FreezeBrush(0x60, 0xFF, 0xFF, 0xFF);
+        private static readonly SolidColorBrush OsdRedBgBrush = FreezeBrush(0x28, 0xEF, 0x44, 0x44);
+        private static readonly SolidColorBrush OsdVolAccentBrush = FreezeBrush(0xFF, 0x60, 0xA5, 0xFA);
+        private static readonly SolidColorBrush OsdVolBgBrush = FreezeBrush(0x28, 0x60, 0xA5, 0xFA);
+        private static readonly SolidColorBrush OsdBrightAccentBrush = FreezeBrush(0xFF, 0xFB, 0xBF, 0x24);
+        private static readonly SolidColorBrush OsdBrightBgBrush = FreezeBrush(0x28, 0xFB, 0xBF, 0x24);
+        private static readonly SolidColorBrush OsdGreenAccentBrush = FreezeBrush(0xFF, 0x34, 0xD3, 0x99);
+        private static readonly SolidColorBrush OsdGreenBgBrush = FreezeBrush(0x28, 0x34, 0xD3, 0x99);
+        private static readonly SolidColorBrush OsdSlateAccentBrush = FreezeBrush(0xFF, 0x94, 0xA3, 0xB8);
+        private static readonly SolidColorBrush OsdSlateBgBrush = FreezeBrush(0x28, 0x94, 0xA3, 0xB8);
+        private string _cachedAccentHex = string.Empty;
+        private SolidColorBrush _cachedAccentBrush = OsdVolAccentBrush;
+
+        private IntPtr _lastProbeFgHwnd = IntPtr.Zero;
+        private int _lastProbeCursorX = int.MinValue;
+        private int _lastProbeCursorY = int.MinValue;
+        private DateTime _lastObstructionScanUtc = DateTime.MinValue;
+        private WindowObstructionState _cachedObstruction;
+
+        private static SolidColorBrush FreezeBrush(byte a, byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            brush.Freeze();
+            return brush;
+        }
 
         private SettingsWindow? _settingsWindow;
         private IslandVisualState _visualState = IslandVisualState.Collapsed;
@@ -128,23 +166,20 @@ namespace PillNotch
                 _settings.ShowKeyLockOsd,
                 _settings.ShowPowerOsd);
 
-            _overviewView = new OverviewView(_mediaService);
-            _systemStatsView = new SystemStatsView();
-            _timerView = new TimerView();
-            _fileShelfView = new FileShelfView();
-            _notesView = new NotesView();
-            _todoView = new TodoView();
-            _notificationsView = new NotificationsView(_notificationService);
-
-            _tabRegistry = new Dictionary<string, (Button, UserControl)>(StringComparer.Ordinal)
+            foreach (var todoItem in new TodoService().Load().Items)
             {
-                ["TabMusic"] = (TabBtn0, _overviewView),
-                ["TabSystem"] = (TabBtn1, _systemStatsView),
-                ["TabTimer"] = (TabBtn2, _timerView),
-                ["TabShelf"] = (TabBtn3, _fileShelfView),
-                ["TabNotes"] = (TabBtn4, _notesView),
-                ["TabTodo"] = (TabBtn5, _todoView),
-                ["TabNotifications"] = (TabBtn6, _notificationsView)
+                if (!todoItem.IsDone) _cachedActiveTodoCount++;
+            }
+
+            _tabButtonRegistry = new Dictionary<string, Button>(StringComparer.Ordinal)
+            {
+                ["TabMusic"] = TabBtn0,
+                ["TabSystem"] = TabBtn1,
+                ["TabTimer"] = TabBtn2,
+                ["TabShelf"] = TabBtn3,
+                ["TabNotes"] = TabBtn4,
+                ["TabTodo"] = TabBtn5,
+                ["TabNotifications"] = TabBtn6
             };
 
             _settings.TabOrder = NotchSettings.NormalizeTabOrder(_settings.TabOrder);
@@ -195,9 +230,20 @@ namespace PillNotch
 
             _visibilityTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(90)
+                Interval = TimeSpan.FromMilliseconds(130)
             };
             _visibilityTimer.Tick += (_, _) => EvaluateAutoVisibility();
+
+            _trimMemoryTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(4000)
+            };
+            _trimMemoryTimer.Tick += (_, _) =>
+            {
+                _trimMemoryTimer.Stop();
+                GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+                Win32Helper.TrimProcessWorkingSet();
+            };
 
             WireModuleEvents();
 
@@ -210,54 +256,17 @@ namespace PillNotch
 
         private void WireModuleEvents()
         {
-            _timerView.TimerStateChanged += (isRunning, formatted, isFinished) =>
+            _modalHoldHandler = isHolding =>
             {
-                bool showTimer = isRunning || isFinished;
-                _hasActiveTimer = showTimer;
-                var timerColor = isFinished
-                    ? new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71))
-                    : GetAccentBrush();
-
-                CollapsedTimerBadge.Text = formatted;
-                CollapsedTimerBadge.Visibility = showTimer ? Visibility.Visible : Visibility.Collapsed;
-                CollapsedTimerBadge.Foreground = timerColor;
-
-                IdleTimerBadge.Text = formatted;
-                IdleTimerBadge.Foreground = timerColor;
-                UpdateIdleBadgesAndLayout();
-
-                if (_visualState == IslandVisualState.Collapsed)
+                _isBrowsingShelfFiles = isHolding;
+                if (isHolding)
                 {
-                    AnimateCollapsedDimensions();
+                    _collapseDelayTimer.Stop();
                 }
-
-                if (isFinished && !_wasTimerFinished)
+                else if (!IsPinned && !IslandBorder.IsMouseOver && !Win32Helper.IsCursorOverElement(IslandBorder) && _visualState == IslandVisualState.Expanded)
                 {
-                    _notificationService.PublishInternalNotification(
-                        "PillNotch Timer",
-                        "Timer Selesai",
-                        "Waktu hitung mundur telah berakhir.");
-                }
-                _wasTimerFinished = isFinished;
-
-                if (isFinished && _settings.AutoExpandOnTimerFinish)
-                {
-                    _manualForceVisible = true;
-                    SetAutoHidden(false);
-                    NavigateToTab("TabTimer");
-                    TransitionToState(IslandVisualState.Expanded);
-                }
-
-                UpdateAutoHideIndicatorDots();
-                EvaluateAutoVisibility();
-            };
-
-            _todoView.ActiveCountChanged += _ =>
-            {
-                UpdateIdleBadgesAndLayout();
-                if (_visualState == IslandVisualState.Collapsed)
-                {
-                    AnimateCollapsedDimensions();
+                    _collapseDelayTimer.Stop();
+                    _collapseDelayTimer.Start();
                 }
             };
 
@@ -277,31 +286,13 @@ namespace PillNotch
                 });
             };
 
-            Action<bool> modalHoldHandler = isHolding =>
-            {
-                _isBrowsingShelfFiles = isHolding;
-                if (isHolding)
-                {
-                    _collapseDelayTimer.Stop();
-                }
-                else if (!IsPinned && !IslandBorder.IsMouseOver && !Win32Helper.IsCursorOverElement(IslandBorder) && _visualState == IslandVisualState.Expanded)
-                {
-                    _collapseDelayTimer.Stop();
-                    _collapseDelayTimer.Start();
-                }
-            };
-
-            _fileShelfView.BrowseStateChanged += modalHoldHandler;
-            _notesView.BrowseStateChanged += modalHoldHandler;
-            _overviewView.RetryLyricsRequested += RetryCurrentTrackLyrics;
-
             _mediaService.MediaStateChanged += state =>
             {
                 if (_isClosed) return;
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (_isClosed) return;
-                    _overviewView.ApplyMediaState(state);
+                    _overviewView?.ApplyMediaState(state);
                     HandleMediaTrackLyricsCheck(state);
                     UpdateCollapsedMediaBar(state);
                     UpdateAutoHideIndicatorDots();
@@ -315,8 +306,8 @@ namespace PillNotch
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (_isClosed) return;
-                    _overviewView.ApplyHardwareSnapshot(snap);
-                    _systemStatsView.ApplyHardwareSnapshot(snap);
+                    _overviewView?.ApplyHardwareSnapshot(snap);
+                    _systemStatsView?.ApplyHardwareSnapshot(snap);
                 });
             };
 
@@ -351,13 +342,174 @@ namespace PillNotch
             NavigateToFirstEnabledTab();
         }
 
+        private UserControl GetOrCreateTabPage(string tabKey)
+        {
+            switch (tabKey)
+            {
+                case "TabMusic":
+                    if (_overviewView == null)
+                    {
+                        _overviewView = new OverviewView(_mediaService);
+                        _overviewView.RetryLyricsRequested += RetryCurrentTrackLyrics;
+                        _overviewView.SetAsianLyricsSourcesEnabled(_settings.EnableAsianLyricsSources);
+                        _overviewView.ApplyMediaState(_mediaService.CurrentState);
+                        _overviewView.ApplyHardwareSnapshot(_hardwareService.LatestSnapshot);
+                        _overviewView.SetLyricsState(_currentLyrics, isLoading: false);
+                        if (_mediaService.CurrentState.IsPlaying)
+                        {
+                            _overviewView.UpdateActiveLyricLine(_mediaService.CurrentState.GetEstimatedPosition());
+                        }
+                    }
+                    return _overviewView;
+
+                case "TabSystem":
+                    if (_systemStatsView == null)
+                    {
+                        _systemStatsView = new SystemStatsView();
+                        _systemStatsView.ApplyHardwareSnapshot(_hardwareService.LatestSnapshot);
+                    }
+                    return _systemStatsView;
+
+                case "TabTimer":
+                    if (_timerView == null)
+                    {
+                        _timerView = new TimerView
+                        {
+                            PlaySoundOnFinish = _settings.PlaySoundOnTimerFinish
+                        };
+                        _timerView.TimerStateChanged += (isRunning, formatted, isFinished) =>
+                        {
+                            bool showTimer = isRunning || isFinished;
+                            _hasActiveTimer = showTimer;
+                            var timerColor = isFinished ? AlertRedBrush : GetAccentBrush();
+
+                            CollapsedTimerBadge.Text = formatted;
+                            CollapsedTimerBadge.Visibility = showTimer ? Visibility.Visible : Visibility.Collapsed;
+                            CollapsedTimerBadge.Foreground = timerColor;
+
+                            IdleTimerBadge.Text = formatted;
+                            IdleTimerBadge.Foreground = timerColor;
+                            UpdateIdleBadgesAndLayout();
+
+                            if (_visualState == IslandVisualState.Collapsed)
+                            {
+                                AnimateCollapsedDimensions();
+                            }
+
+                            if (isFinished && !_wasTimerFinished)
+                            {
+                                _notificationService.PublishInternalNotification(
+                                    "PillNotch Timer",
+                                    "Timer Selesai",
+                                    "Waktu hitung mundur telah berakhir.");
+                            }
+                            _wasTimerFinished = isFinished;
+
+                            if (isFinished && _settings.AutoExpandOnTimerFinish)
+                            {
+                                _manualForceVisible = true;
+                                SetAutoHidden(false);
+                                NavigateToTab("TabTimer");
+                                TransitionToState(IslandVisualState.Expanded);
+                            }
+
+                            UpdateAutoHideIndicatorDots();
+                            EvaluateAutoVisibility();
+                        };
+                    }
+                    return _timerView;
+
+                case "TabShelf":
+                    if (_fileShelfView == null)
+                    {
+                        _fileShelfView = new FileShelfView();
+                        if (_modalHoldHandler != null) _fileShelfView.BrowseStateChanged += _modalHoldHandler;
+                    }
+                    return _fileShelfView;
+
+                case "TabNotes":
+                    if (_notesView == null)
+                    {
+                        _notesView = new NotesView();
+                        if (_modalHoldHandler != null) _notesView.BrowseStateChanged += _modalHoldHandler;
+                    }
+                    return _notesView;
+
+                case "TabTodo":
+                    if (_todoView == null)
+                    {
+                        _todoView = new TodoView();
+                        _todoView.ActiveCountChanged += count =>
+                        {
+                            _cachedActiveTodoCount = count;
+                            UpdateIdleBadgesAndLayout();
+                            if (_visualState == IslandVisualState.Collapsed)
+                            {
+                                AnimateCollapsedDimensions();
+                            }
+                        };
+                        _cachedActiveTodoCount = _todoView.ActiveCount;
+                    }
+                    return _todoView;
+
+                case "TabNotifications":
+                    _notificationsView ??= new NotificationsView(_notificationService);
+                    return _notificationsView;
+
+                default:
+                    return GetOrCreateTabPage("TabMusic");
+            }
+        }
+
+        private UserControl? TryGetLoadedTabPage(string tabKey) => tabKey switch
+        {
+            "TabMusic" => _overviewView,
+            "TabSystem" => _systemStatsView,
+            "TabTimer" => _timerView,
+            "TabShelf" => _fileShelfView,
+            "TabNotes" => _notesView,
+            "TabTodo" => _todoView,
+            "TabNotifications" => _notificationsView,
+            _ => null
+        };
+
+        private void UpdateHardwareDemand()
+        {
+            if (_isClosed) return;
+
+            if (_isAutoHidden || _visualState != IslandVisualState.Expanded)
+            {
+                _hardwareService.SetDemandMode(HardwareDemandMode.Paused, triggerRefresh: false);
+            }
+            else if (string.Equals(_currentTabKey, "TabSystem", StringComparison.Ordinal) && _settings.EnableMonitorModule)
+            {
+                _hardwareService.SetDemandMode(HardwareDemandMode.FullMetrics, triggerRefresh: true);
+            }
+            else if (string.Equals(_currentTabKey, "TabMusic", StringComparison.Ordinal) && _settings.EnableMediaModule)
+            {
+                _hardwareService.SetDemandMode(HardwareDemandMode.BasicMetrics, triggerRefresh: true);
+            }
+            else
+            {
+                _hardwareService.SetDemandMode(HardwareDemandMode.Paused, triggerRefresh: false);
+            }
+        }
+
+        private void ScheduleWorkingSetTrim(int delayMs = 4000)
+        {
+            if (_isClosed) return;
+            _trimMemoryTimer.Stop();
+            _trimMemoryTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(500, delayMs));
+            _trimMemoryTimer.Start();
+        }
+
         private bool? _lastAsianLyricsSetting;
 
         private void ApplyFeatureSettings()
         {
-            _timerView.PlaySoundOnFinish = _settings.PlaySoundOnTimerFinish;
+            if (_timerView != null) _timerView.PlaySoundOnFinish = _settings.PlaySoundOnTimerFinish;
             _hardwareService.SetIntervalMs(_settings.MonitorIntervalMs);
-            _overviewView.SetAsianLyricsSourcesEnabled(_settings.EnableAsianLyricsSources);
+            _overviewView?.SetAsianLyricsSourcesEnabled(_settings.EnableAsianLyricsSources);
             if (_lastAsianLyricsSetting.HasValue && _lastAsianLyricsSetting.Value != _settings.EnableAsianLyricsSources)
             {
                 if (_mediaService.CurrentState.HasSession)
@@ -367,6 +519,7 @@ namespace PillNotch
             }
             _lastAsianLyricsSetting = _settings.EnableAsianLyricsSources;
             RebuildTabOrderAndVisibility();
+            UpdateHardwareDemand();
 
             _systemOsdService.Configure(
                 _settings.EnableSystemOsd,
@@ -403,7 +556,7 @@ namespace PillNotch
                 _lyricsCts?.Cancel();
                 _currentLyrics = null;
                 _lyricsTickTimer.Stop();
-                _overviewView.SetLyricsState(null, isLoading: false);
+                _overviewView?.SetLyricsState(null, isLoading: false);
                 return;
             }
 
@@ -418,8 +571,8 @@ namespace PillNotch
                 _lyricsCts = new CancellationTokenSource();
                 var ct = _lyricsCts.Token;
 
-                _overviewView.NotifyTrackChanged();
-                _overviewView.SetLyricsState(null, isLoading: true);
+                _overviewView?.NotifyTrackChanged();
+                _overviewView?.SetLyricsState(null, isLoading: true);
                 _ = FetchLyricsForTrackAsync(trackKey, state.Title, state.Artist, state.Duration, _settings.EnableAsianLyricsSources, ct);
             }
 
@@ -454,7 +607,7 @@ namespace PillNotch
                     }
 
                     _currentLyrics = result;
-                    _overviewView.SetLyricsState(result, isLoading: false);
+                    _overviewView?.SetLyricsState(result, isLoading: false);
 
                     if (_mediaService.CurrentState.IsPlaying)
                     {
@@ -467,7 +620,7 @@ namespace PillNotch
             {
                 if (!ct.IsCancellationRequested && !_isClosed)
                 {
-                    await Dispatcher.InvokeAsync(() => _overviewView.SetLyricsState(null, isLoading: false));
+                    await Dispatcher.InvokeAsync(() => _overviewView?.SetLyricsState(null, isLoading: false));
                 }
             }
         }
@@ -482,7 +635,7 @@ namespace PillNotch
         private void UpdateSyncedLyricDisplay(NotchMediaState state)
         {
             var estPos = state.GetEstimatedPosition();
-            _overviewView.UpdateActiveLyricLine(estPos);
+            _overviewView?.UpdateActiveLyricLine(estPos);
 
             if (_settings.ShowMediaInCollapsedPill && state.HasSession && state.IsPlaying)
             {
@@ -517,25 +670,25 @@ namespace PillNotch
             _settings.TabOrder = normalized;
 
             _orderedTabKeys.Clear();
-            var pagesList = new List<UserControl>(normalized.Count);
+            var pagesList = new List<UserControl?>(normalized.Count);
             TabIconsPanel.Children.Clear();
 
             foreach (string key in normalized)
             {
-                if (!_tabRegistry.TryGetValue(key, out var entry)) continue;
+                if (!_tabButtonRegistry.TryGetValue(key, out var button)) continue;
                 _orderedTabKeys.Add(key);
-                pagesList.Add(entry.Page);
+                pagesList.Add(TryGetLoadedTabPage(key));
 
-                entry.Button.Tag = key;
-                entry.Button.Visibility = _settings.IsTabEnabled(key) ? Visibility.Visible : Visibility.Collapsed;
-                TabIconsPanel.Children.Add(entry.Button);
+                button.Tag = key;
+                button.Visibility = _settings.IsTabEnabled(key) ? Visibility.Visible : Visibility.Collapsed;
+                TabIconsPanel.Children.Add(button);
             }
 
             _pages = pagesList.ToArray();
 
             if (!_settings.IsTabEnabled(_currentTabKey))
             {
-                NavigateToFirstEnabledTab();
+                NavigateToFirstEnabledTab(realizeContent: _visualState == IslandVisualState.Expanded);
             }
             else
             {
@@ -543,44 +696,57 @@ namespace PillNotch
                 if (idx >= 0)
                 {
                     _currentPageIndex = idx;
-                    ModuleHost.Content = _pages[_currentPageIndex];
+                    if (_visualState == IslandVisualState.Expanded)
+                    {
+                        _pages[_currentPageIndex] ??= GetOrCreateTabPage(_currentTabKey);
+                        ModuleHost.Content = _pages[_currentPageIndex];
+                    }
                 }
                 UpdatePaginationIcons();
             }
         }
 
-        private void NavigateToFirstEnabledTab()
+        private void NavigateToFirstEnabledTab(bool realizeContent = true)
         {
-            foreach (string key in _orderedTabKeys)
+            for (int i = 0; i < _orderedTabKeys.Count; i++)
             {
+                string key = _orderedTabKeys[i];
                 if (_settings.IsTabEnabled(key))
                 {
-                    NavigateToTab(key);
+                    NavigateToPage(i, realizeContent: realizeContent && _visualState == IslandVisualState.Expanded);
                     return;
                 }
             }
 
             if (_orderedTabKeys.Count > 0)
             {
-                NavigateToPage(0);
+                NavigateToPage(0, realizeContent: realizeContent && _visualState == IslandVisualState.Expanded);
             }
         }
 
-        public void NavigateToPage(int index)
+        public void NavigateToPage(int index) => NavigateToPage(index, realizeContent: true);
+
+        private void NavigateToPage(int index, bool realizeContent)
         {
             if (index < 0 || index >= _orderedTabKeys.Count) return;
 
             string key = _orderedTabKeys[index];
             if (!_settings.IsTabEnabled(key) && _orderedTabKeys.Exists(k => _settings.IsTabEnabled(k)))
             {
-                NavigateToFirstEnabledTab();
+                NavigateToFirstEnabledTab(realizeContent: realizeContent);
                 return;
             }
 
             _currentPageIndex = index;
             _currentTabKey = key;
-            ModuleHost.Content = _pages[_currentPageIndex];
+            if (realizeContent)
+            {
+                var page = _pages[_currentPageIndex] ?? GetOrCreateTabPage(key);
+                _pages[_currentPageIndex] = page;
+                ModuleHost.Content = page;
+            }
             UpdatePaginationIcons();
+            UpdateHardwareDemand();
 
             if (string.Equals(_currentTabKey, "TabNotifications", StringComparison.Ordinal) &&
                 _visualState == IslandVisualState.Expanded)
@@ -619,17 +785,13 @@ namespace PillNotch
 
         private void UpdatePaginationIcons()
         {
-            Brush activeBg = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-            Brush activeFg = Brushes.White;
-            Brush inactiveFg = new SolidColorBrush(Color.FromArgb(0x5A, 0xFF, 0xFF, 0xFF));
-
-            foreach (var kv in _tabRegistry)
+            foreach (var kv in _tabButtonRegistry)
             {
                 string key = kv.Key;
-                Button btn = kv.Value.Button;
+                Button btn = kv.Value;
                 bool active = string.Equals(key, _currentTabKey, StringComparison.Ordinal);
-                btn.Background = active ? activeBg : Brushes.Transparent;
-                Brush fg = active ? activeFg : inactiveFg;
+                btn.Background = active ? ActiveTabBgBrush : Brushes.Transparent;
+                Brush fg = active ? Brushes.White : InactiveTabFgBrush;
 
                 switch (key)
                 {
@@ -666,7 +828,7 @@ namespace PillNotch
 
         private void TabIcon_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is FrameworkElement fe && fe.Tag is string tabKey && _tabRegistry.ContainsKey(tabKey))
+            if (sender is FrameworkElement fe && fe.Tag is string tabKey && _tabButtonRegistry.ContainsKey(tabKey))
             {
                 NavigateToTab(tabKey);
             }
@@ -693,11 +855,11 @@ namespace PillNotch
             if (_visualState == IslandVisualState.Expanded)
             {
                 // Avoid hijacking scroll inside scrollable controls (Lyrics, Shortcuts, Notepad, To-Do, Notifs)
-                if (_currentTabKey == "TabMusic" && _overviewView.IsPointerOverLyrics) return;
-                if (_currentTabKey == "TabShelf" && _fileShelfView.IsPointerOverScrollableStrip) return;
-                if (_currentTabKey == "TabNotes" && _notesView.IsPointerOverEditor) return;
-                if (_currentTabKey == "TabTodo" && _todoView.IsPointerOverList) return;
-                if (_currentTabKey == "TabNotifications" && _notificationsView.IsPointerOverList) return;
+                if (_currentTabKey == "TabMusic" && (_overviewView?.IsPointerOverLyrics == true)) return;
+                if (_currentTabKey == "TabShelf" && (_fileShelfView?.IsPointerOverScrollableStrip == true)) return;
+                if (_currentTabKey == "TabNotes" && (_notesView?.IsPointerOverEditor == true)) return;
+                if (_currentTabKey == "TabTodo" && (_todoView?.IsPointerOverList == true)) return;
+                if (_currentTabKey == "TabNotifications" && (_notificationsView?.IsPointerOverList == true)) return;
 
                 if (e.Delta < 0)
                 {
@@ -739,7 +901,11 @@ namespace PillNotch
                 EvaluateAutoVisibility();
             };
             _settingsWindow.FeatureSettingsChanged += ApplyFeatureSettings;
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Closed += (_, _) =>
+            {
+                _settingsWindow = null;
+                ScheduleWorkingSetTrim(2500);
+            };
             _settingsWindow.Show();
             _settingsWindow.Activate();
         }
@@ -794,8 +960,8 @@ namespace PillNotch
             OsdLabelText.Text = evt.Label;
             OsdValueText.Text = evt.ValueText;
 
-            Color accent;
-            Color badgeBg;
+            SolidColorBrush accentBrush;
+            SolidColorBrush badgeBgBrush;
             string svgData;
 
             switch (evt.Kind)
@@ -803,38 +969,37 @@ namespace PillNotch
                 case SystemOsdKind.Volume:
                     if (evt.IsMuted || evt.Percent == 0)
                     {
-                        accent = Color.FromRgb(0xF8, 0x71, 0x71);
-                        badgeBg = Color.FromArgb(0x28, 0xEF, 0x44, 0x44);
+                        accentBrush = AlertRedBrush;
+                        badgeBgBrush = OsdRedBgBrush;
                         svgData = "M 1.5,4.5 H 3.8 L 6.8,2.0 V 10.0 L 3.8,7.5 H 1.5 Z M 8.3,4.2 L 11.2,7.8 M 11.2,4.2 L 8.3,7.8";
                     }
                     else
                     {
-                        accent = Color.FromRgb(0x60, 0xA5, 0xFA);
-                        badgeBg = Color.FromArgb(0x28, 0x60, 0xA5, 0xFA);
+                        accentBrush = OsdVolAccentBrush;
+                        badgeBgBrush = OsdVolBgBrush;
                         svgData = evt.Percent <= 45
                             ? "M 1.5,4.5 H 3.8 L 6.8,2.0 V 10.0 L 3.8,7.5 H 1.5 Z M 8.6,3.8 A 3.2,3.2 0 0 1 8.6,8.2"
                             : "M 1.5,4.5 H 3.8 L 6.8,2.0 V 10.0 L 3.8,7.5 H 1.5 Z M 8.4,3.8 A 3.2,3.2 0 0 1 8.4,8.2 M 10.1,2.4 A 5.2,5.2 0 0 1 10.1,9.6";
                     }
                     break;
                 case SystemOsdKind.Brightness:
-                    accent = Color.FromRgb(0xFB, 0xBF, 0x24);
-                    badgeBg = Color.FromArgb(0x28, 0xFB, 0xBF, 0x24);
+                    accentBrush = OsdBrightAccentBrush;
+                    badgeBgBrush = OsdBrightBgBrush;
                     svgData = "M 6,3.6 A 2.4,2.4 0 1 0 6,8.4 A 2.4,2.4 0 1 0 6,3.6 M 6,1 V 2.2 M 6,9.8 V 11 M 1,6 H 2.2 M 9.8,6 H 11 M 2.5,2.5 L 3.4,3.4 M 8.6,8.6 L 9.5,9.5 M 9.5,2.5 L 8.6,3.4 M 3.4,8.6 L 2.5,9.5";
                     break;
                 case SystemOsdKind.Power:
-                    accent = evt.IsActive ? Color.FromRgb(0x34, 0xD3, 0x99) : Color.FromRgb(0xFB, 0xBF, 0x24);
-                    badgeBg = Color.FromArgb(0x28, accent.R, accent.G, accent.B);
+                    accentBrush = evt.IsActive ? OsdGreenAccentBrush : OsdBrightAccentBrush;
+                    badgeBgBrush = evt.IsActive ? OsdGreenBgBrush : OsdBrightBgBrush;
                     svgData = "M 6.8,1.2 L 2.8,6.5 H 5.8 L 5.0,10.8 L 9.2,5.3 H 6.1 Z";
                     break;
                 default: // KeyLock
-                    accent = evt.IsActive ? Color.FromRgb(0x34, 0xD3, 0x99) : Color.FromRgb(0x94, 0xA3, 0xB8);
-                    badgeBg = Color.FromArgb(0x28, accent.R, accent.G, accent.B);
+                    accentBrush = evt.IsActive ? OsdGreenAccentBrush : OsdSlateAccentBrush;
+                    badgeBgBrush = evt.IsActive ? OsdGreenBgBrush : OsdSlateBgBrush;
                     svgData = "M 3.2,5.4 V 3.8 A 2.8,2.8 0 0 1 8.8,3.8 V 5.4 M 2.4,5.4 H 9.6 V 10.4 H 2.4 Z";
                     break;
             }
 
-            var accentBrush = new SolidColorBrush(accent);
-            OsdIconBorder.Background = new SolidColorBrush(badgeBg);
+            OsdIconBorder.Background = badgeBgBrush;
             OsdIconBorder.Cursor = evt.Kind == SystemOsdKind.Volume ? Cursors.Hand : Cursors.Arrow;
             OsdIconPath.Stroke = accentBrush;
             OsdIconPath.Data = Geometry.Parse(svgData);
@@ -991,7 +1156,7 @@ namespace PillNotch
         {
             bool mediaPlaying = _settings.ShowMediaInCollapsedPill && _mediaService.CurrentState.HasSession && _mediaService.CurrentState.IsPlaying;
             bool showTimer = !mediaPlaying && CollapsedTimerBadge.Visibility == Visibility.Visible;
-            int activeTodos = _todoView.ActiveCount;
+            int activeTodos = _todoView != null ? _todoView.ActiveCount : _cachedActiveTodoCount;
             bool showTodo = !mediaPlaying && _settings.EnableTodoModule && activeTodos > 0;
             int unreadNotifs = _notificationService.UnreadCount;
             bool showNotif = !mediaPlaying && _settings.EnableNotificationsModule && unreadNotifs > 0;
@@ -1169,14 +1334,23 @@ namespace PillNotch
 
         private SolidColorBrush GetAccentBrush()
         {
+            if (string.Equals(_cachedAccentHex, _settings.AccentHex, StringComparison.OrdinalIgnoreCase))
+            {
+                return _cachedAccentBrush;
+            }
+
             try
             {
                 var color = (Color)ColorConverter.ConvertFromString(_settings.AccentHex);
-                return new SolidColorBrush(color);
+                var brush = new SolidColorBrush(color);
+                brush.Freeze();
+                _cachedAccentHex = _settings.AccentHex;
+                _cachedAccentBrush = brush;
+                return brush;
             }
             catch
             {
-                return new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA));
+                return OsdVolAccentBrush;
             }
         }
 
@@ -1186,6 +1360,7 @@ namespace PillNotch
             {
                 var bgColor = (Color)ColorConverter.ConvertFromString(_settings.BackgroundHex);
                 var bgBrush = new SolidColorBrush(bgColor);
+                bgBrush.Freeze();
                 NotchBodyPath.Fill = bgBrush;
                 IslandBorder.Background = Brushes.Transparent;
                 Application.Current.Resources["IslandBackgroundBrush"] = bgBrush;
@@ -1227,9 +1402,10 @@ namespace PillNotch
             EvaluateAutoVisibility();
 
             _systemOsdService.Initialize();
-            _hardwareService.Start();
+            UpdateHardwareDemand();
             await _mediaService.InitializeAsync();
             await _notificationService.InitializeOnUiThreadAsync();
+            ScheduleWorkingSetTrim(4500);
         }
 
         private void MainWindow_Deactivated(object? sender, EventArgs e)
@@ -1249,6 +1425,7 @@ namespace PillNotch
         {
             _isClosed = true;
             _visibilityTimer.Stop();
+            _trimMemoryTimer.Stop();
             UnregisterGlobalHotkey();
             if (_hwndSource != null)
             {
@@ -1258,8 +1435,8 @@ namespace PillNotch
             StopSpringLoop();
             _lyricsCts?.Cancel();
             _settingsWindow?.Close();
-            _notesView.SaveNow();
-            _todoView.SaveNow();
+            _notesView?.SaveNow();
+            _todoView?.SaveNow();
             _lyricsService.Dispose();
             _mediaService.Dispose();
             _hardwareService.Dispose();
@@ -1362,15 +1539,9 @@ namespace PillNotch
 
         private void UpdatePinVisuals()
         {
-            PinButton.Background = IsPinned
-                ? GetAccentBrush()
-                : new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
-            PinIconPath.Stroke = IsPinned
-                ? Brushes.White
-                : new SolidColorBrush(Color.FromRgb(0x9C, 0xA3, 0xAF));
-            PinIconPath.Fill = IsPinned
-                ? new SolidColorBrush(Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF))
-                : Brushes.Transparent;
+            PinButton.Background = IsPinned ? GetAccentBrush() : PinInactiveBgBrush;
+            PinIconPath.Stroke = IsPinned ? Brushes.White : PinInactiveFgBrush;
+            PinIconPath.Fill = IsPinned ? PinActiveFillBrush : Brushes.Transparent;
         }
 
         private void ApplyDisplayModeVisuals(bool animate)
@@ -1643,6 +1814,17 @@ namespace PillNotch
 
             if (targetState == IslandVisualState.Expanded)
             {
+                int idx = _orderedTabKeys.IndexOf(_currentTabKey);
+                if (idx >= 0 && idx < _pages.Length)
+                {
+                    _pages[idx] ??= GetOrCreateTabPage(_currentTabKey);
+                    ModuleHost.Content = _pages[idx];
+                }
+                else
+                {
+                    ModuleHost.Content ??= GetOrCreateTabPage(_currentTabKey);
+                }
+
                 if (string.Equals(_currentTabKey, "TabNotifications", StringComparison.Ordinal))
                 {
                     _notificationService.MarkAllAsRead();
@@ -1659,6 +1841,8 @@ namespace PillNotch
                     UpdateSyncedLyricDisplay(_mediaService.CurrentState);
                 }
             }
+
+            UpdateHardwareDemand();
 
             if (_isAutoHidden)
             {
@@ -2020,7 +2204,7 @@ namespace PillNotch
             }
             else
             {
-                OpenSettings("Features");
+                OpenSettings("Notifications");
             }
         }
 
@@ -2049,10 +2233,46 @@ namespace PillNotch
             }
 
             var now = DateTime.UtcNow;
-            var obstruction = Win32Helper.GetPrimaryWindowObstructionState(
-                this,
-                notchBandHalfWidthDip: Math.Max(85, _animWidth / 2.0 + 10),
-                topHeaderBandDip: _isAutoHidden ? 52.0 : 44.0);
+            IntPtr fgHwnd = Win32Helper.GetForegroundWindowHandle();
+            Win32Helper.TryGetCursorPosition(out int cursorX, out int cursorY);
+
+            bool needFullScan =
+                fgHwnd != _lastProbeFgHwnd ||
+                (now - _lastObstructionScanUtc).TotalMilliseconds >= 450 ||
+                Math.Abs(cursorY - _lastProbeCursorY) >= 4 && cursorY <= 70;
+
+            WindowObstructionState obstruction;
+            if (needFullScan)
+            {
+                obstruction = Win32Helper.GetPrimaryWindowObstructionState(
+                    this,
+                    notchBandHalfWidthDip: Math.Max(85, _animWidth / 2.0 + 10),
+                    topHeaderBandDip: _isAutoHidden ? 52.0 : 44.0);
+                _cachedObstruction = obstruction;
+                _lastProbeFgHwnd = fgHwnd;
+                _lastObstructionScanUtc = now;
+            }
+            else
+            {
+                bool inHeader = _cachedObstruction.IsCursorInTopHeaderBand;
+                if ((cursorX != _lastProbeCursorX || cursorY != _lastProbeCursorY) &&
+                    Win32Helper.TryGetPrimaryMonitorBounds(out var mon))
+                {
+                    var source = PresentationSource.FromVisual(this);
+                    double scaleY = source?.CompositionTarget != null
+                        ? Math.Max(1.0, source.CompositionTarget.TransformToDevice.M22)
+                        : 1.0;
+                    double headerDip = _isAutoHidden ? 52.0 : 44.0;
+                    inHeader = cursorX >= mon.Left && cursorX <= mon.Right &&
+                               cursorY >= mon.Top - 2 && cursorY <= mon.Top + Math.Max(20.0, headerDip * scaleY);
+                }
+
+                obstruction = _cachedObstruction with { IsCursorInTopHeaderBand = inHeader };
+                _cachedObstruction = obstruction;
+            }
+
+            _lastProbeCursorX = cursorX;
+            _lastProbeCursorY = cursorY;
             string fgApp = !string.IsNullOrEmpty(obstruction.ActiveProcessName)
                 ? obstruction.ActiveProcessName
                 : Win32Helper.GetForegroundUserAppProcessName(this);
@@ -2293,8 +2513,11 @@ namespace PillNotch
 
             if (!hidden)
             {
+                _trimMemoryTimer.Stop();
+                if (!_mascotEyesTimer.IsEnabled) _mascotEyesTimer.Start();
                 Win32Helper.SetWindowClickThrough(this, false);
                 IslandBorder.IsHitTestVisible = true;
+                UpdateHardwareDemand();
                 AnimateAutoVisibility(show: true, isFullscreen: isFullscreen, deferStateTransition: deferStateTransition);
             }
             else
@@ -2304,9 +2527,12 @@ namespace PillNotch
                     _visualState = IslandVisualState.Collapsed;
                     _manualForceVisible = false;
                 }
+                _mascotEyesTimer.Stop();
                 Win32Helper.SetWindowClickThrough(this, true);
                 IslandBorder.IsHitTestVisible = false;
+                UpdateHardwareDemand();
                 AnimateAutoVisibility(show: false, isFullscreen: isFullscreen, deferStateTransition: false);
+                ScheduleWorkingSetTrim(4000);
             }
         }
 
@@ -2325,12 +2551,12 @@ namespace PillNotch
             AutoHideNotifDot.Visibility = hasUnreadNotifs ? Visibility.Visible : Visibility.Collapsed;
 
             AutoHideTimerDot.Background = _wasTimerFinished
-                ? new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71))
-                : new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
+                ? AlertRedBrush
+                : TimerAmberBrush;
 
             AutoHideLensRim.Stroke = hasUnreadNotifs
-                ? new SolidColorBrush(Color.FromArgb(0xA8, 0x60, 0xA5, 0xFA))
-                : new SolidColorBrush(Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF));
+                ? LensNotifRimBrush
+                : LensDefaultRimBrush;
         }
 
         private void AnimateAutoVisibility(bool show, bool isFullscreen, bool deferStateTransition)
@@ -2471,13 +2697,12 @@ namespace PillNotch
             {
                 _collapseDelayTimer.Stop();
                 _notificationPopupTimer.Stop();
-                _fileShelfView.SetDropHighlightState(true);
-
                 if (_settings.AutoExpandOnFileDrop)
                 {
                     NavigateToTab("TabShelf");
                     TransitionToState(IslandVisualState.Expanded);
                 }
+                _fileShelfView?.SetDropHighlightState(true);
 
                 e.Effects = DragDropEffects.Copy;
                 e.Handled = true;
@@ -2489,7 +2714,7 @@ namespace PillNotch
             if (_settings.EnableShelfModule && FileShelfView.HasSupportedDropData(e.Data))
             {
                 _collapseDelayTimer.Stop();
-                _fileShelfView.SetDropHighlightState(true);
+                _fileShelfView?.SetDropHighlightState(true);
                 e.Effects = DragDropEffects.Copy;
                 e.Handled = true;
             }
@@ -2502,7 +2727,7 @@ namespace PillNotch
                 return;
             }
 
-            _fileShelfView.SetDropHighlightState(false);
+            _fileShelfView?.SetDropHighlightState(false);
             if (!IsPinned && !_isBrowsingShelfFiles && !IslandBorder.IsMouseOver && _visualState == IslandVisualState.Expanded)
             {
                 _collapseDelayTimer.Stop();
@@ -2518,7 +2743,7 @@ namespace PillNotch
                 (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
                 Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
             {
-                if (_fileShelfView.PasteFromClipboard())
+                if (_fileShelfView?.PasteFromClipboard() == true)
                 {
                     e.Handled = true;
                 }
@@ -2527,12 +2752,12 @@ namespace PillNotch
 
         private void IslandBorder_PreviewDrop(object sender, DragEventArgs e)
         {
-            _fileShelfView.SetDropHighlightState(false);
+            _fileShelfView?.SetDropHighlightState(false);
 
             if (_settings.EnableShelfModule && FileShelfView.TryExtractDropPaths(e.Data, out var files))
             {
-                _fileShelfView.AddPaths(files);
                 NavigateToTab("TabShelf");
+                _fileShelfView?.AddPaths(files);
                 TransitionToState(IslandVisualState.Expanded);
                 e.Handled = true;
             }
