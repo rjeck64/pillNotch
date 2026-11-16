@@ -64,10 +64,10 @@ namespace PillNotch.Views
 
     public partial class TodoView : UserControl
     {
-        private const double ProgressTrackWidth = 70.0;
+        private const double FallbackProgressTrackWidth = 338.0;
         private static readonly Brush ActiveProgressBrush = FreezeBrush(Color.FromRgb(0x60, 0xA5, 0xFA));
         private static readonly Brush CompleteProgressBrush = FreezeBrush(Color.FromRgb(0x34, 0xD3, 0x99));
-        private static readonly Brush MutedStatsBrush = FreezeBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+        private static readonly Brush MutedStatsBrush = FreezeBrush(Color.FromArgb(0x7A, 0xFF, 0xFF, 0xFF));
         private static readonly Brush CompleteStatsBrush = FreezeBrush(Color.FromRgb(0xA7, 0xF3, 0xD0));
 
         private readonly ObservableCollection<TodoDisplayItem> _items = new();
@@ -250,16 +250,30 @@ namespace PillNotch.Views
             TodoStatsText.Foreground = allDone ? CompleteStatsBrush : MutedStatsBrush;
 
             double ratio = total == 0 ? 0.0 : (double)done / total;
-            TodoProgressFill.Width = Math.Round(ProgressTrackWidth * ratio, 1);
-            TodoProgressFill.Background = allDone
-                ? CompleteProgressBrush
-                : ActiveProgressBrush;
+            UpdateProgressBarVisual(ratio, allDone);
 
             ClearCompletedButton.IsEnabled = done > 0;
             ClearCompletedButton.Visibility = done > 0 ? Visibility.Visible : Visibility.Collapsed;
             ClearCompletedButton.Content = done > 0 ? $"Bersihkan ({done})" : "Bersihkan";
 
             ActiveCountChanged?.Invoke(active);
+        }
+
+        private void UpdateProgressBarVisual(double ratio, bool allDone)
+        {
+            double trackW = TodoProgressTrack.ActualWidth > 0 ? TodoProgressTrack.ActualWidth : FallbackProgressTrackWidth;
+            TodoProgressFill.Width = Math.Round(trackW * ratio, 1);
+            TodoProgressFill.Background = allDone
+                ? CompleteProgressBrush
+                : ActiveProgressBrush;
+        }
+
+        private void TodoProgressTrack_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            int total = _items.Count;
+            int done = _items.Count(i => i.IsDone);
+            double ratio = total == 0 ? 0.0 : (double)done / total;
+            UpdateProgressBarVisual(ratio, total > 0 && done == total);
         }
 
         private void BeginEditItem(TodoDisplayItem item)

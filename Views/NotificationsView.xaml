@@ -4,11 +4,95 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
-        <Style x:Key="NotifPillButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="17"/>
-            <Setter Property="Padding" Value="7,0"/>
-            <Setter Property="Background" Value="#14FFFFFF"/>
-            <Setter Property="Foreground" Value="#CBD5E1"/>
+        <!-- Subtle Ghost Header Action Button -->
+        <Style x:Key="NotifGhostActionStyle" TargetType="Button">
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Padding" Value="6,0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#8E96A5"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="8.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#16FFFFFF"/>
+                                <Setter Property="Foreground" Value="#F3F4F6"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#26FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="NotifGhostMarkReadStyle" TargetType="Button" BasedOn="{StaticResource NotifGhostActionStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="MarkBg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="MarkBg" Property="Background" Value="#1E60A5FA"/>
+                                <Setter Property="Foreground" Value="#93C5FD"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="MarkBg" Property="Background" Value="#3060A5FA"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="NotifGhostClearStyle" TargetType="Button" BasedOn="{StaticResource NotifGhostActionStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ClearBg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ClearBg" Property="Background" Value="#22EF4444"/>
+                                <Setter Property="Foreground" Value="#FCA5A5"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ClearBg" Property="Background" Value="#36EF4444"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="NotifPermPillButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="Padding" Value="9,0"/>
+            <Setter Property="Background" Value="#2060A5FA"/>
+            <Setter Property="Foreground" Value="#93C5FD"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="FontSize" Value="8.5"/>
             <Setter Property="FontWeight" Value="Medium"/>
@@ -25,35 +109,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#26FFFFFF"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#38FFFFFF"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="NotifClearButtonStyle" TargetType="Button" BasedOn="{StaticResource NotifPillButtonStyle}">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ClearBg"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ClearBg" Property="Background" Value="#2CEF4444"/>
-                                <Setter Property="Foreground" Value="#FCA5A5"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ClearBg" Property="Background" Value="#40EF4444"/>
+                                <Setter TargetName="Bg" Property="Background" Value="#3460A5FA"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -63,8 +119,8 @@
         </Style>
 
         <Style x:Key="NotifRowDismissButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="15"/>
-            <Setter Property="Height" Value="15"/>
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="14"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="0"/>
@@ -77,19 +133,19 @@
                                 Background="{TemplateBinding Background}"
                                 CornerRadius="4">
                             <Path x:Name="DelIcon"
-                                  Data="M 1.5,1.5 L 6.5,6.5 M 6.5,1.5 L 1.5,6.5"
+                                  Data="M 1.5,1.5 L 6,6 M 6,1.5 L 1.5,6"
                                   Stroke="#88FFFFFF"
                                   StrokeThickness="1.3"
                                   StrokeStartLineCap="Round"
                                   StrokeEndLineCap="Round"
-                                  Width="7.5"
-                                  Height="7.5"
+                                  Width="7"
+                                  Height="7"
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="DelBg" Property="Background" Value="#30EF4444"/>
+                                <Setter TargetName="DelBg" Property="Background" Value="#2CEF4444"/>
                                 <Setter TargetName="DelIcon" Property="Stroke" Value="#FCA5A5"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -97,16 +153,62 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Ultra-Slim Auto-Fading ScrollBar inside NotifScrollViewer -->
+        <Style x:Key="NotifSlimThumbStyle" TargetType="Thumb">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border x:Name="ThumbPill"
+                                Background="#18FFFFFF"
+                                CornerRadius="1.5"
+                                Margin="1,2,0.5,2"/>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" Value="True">
+                                <Setter TargetName="ThumbPill" Property="Background" Value="#48FFFFFF"/>
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ThumbPill" Property="Background" Value="#78FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsDragging" Value="True">
+                                <Setter TargetName="ThumbPill" Property="Background" Value="#60A5FA"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <ControlTemplate x:Key="NotifSlimScrollBarTemplate" TargetType="ScrollBar">
+            <Border Width="4" Background="Transparent">
+                <Track x:Name="PART_Track" IsDirectionReversed="True">
+                    <Track.DecreaseRepeatButton>
+                        <RepeatButton Style="{StaticResource SlimScrollBarTrackButtonStyle}"
+                                      Command="ScrollBar.PageUpCommand"/>
+                    </Track.DecreaseRepeatButton>
+                    <Track.Thumb>
+                        <Thumb Style="{StaticResource NotifSlimThumbStyle}" MinHeight="12"/>
+                    </Track.Thumb>
+                    <Track.IncreaseRepeatButton>
+                        <RepeatButton Style="{StaticResource SlimScrollBarTrackButtonStyle}"
+                                      Command="ScrollBar.PageDownCommand"/>
+                    </Track.IncreaseRepeatButton>
+                </Track>
+            </Border>
+        </ControlTemplate>
     </UserControl.Resources>
 
     <Grid VerticalAlignment="Center" MaxHeight="94">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Compact Header Bar -->
-        <Grid Grid.Row="0" Margin="1,0,1,4">
+        <!-- Row 0: Clean Frameless Header -->
+        <Grid Grid.Row="0" Margin="4,0,4,3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -114,115 +216,131 @@
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                 <Ellipse x:Name="ListenerStatusDot"
-                         Width="6"
-                         Height="6"
+                         Width="5.5"
+                         Height="5.5"
                          Fill="#34D399"
                          Margin="0,0,6,0"
-                         VerticalAlignment="Center"/>
+                         VerticalAlignment="Center"
+                         ToolTip="Pemantau notifikasi aktif"/>
                 <TextBlock Text="Notifikasi"
-                           Foreground="#F9FAFB"
-                           FontSize="10.5"
+                           Foreground="#E5E7EB"
+                           FontSize="10"
                            FontWeight="SemiBold"
                            VerticalAlignment="Center"/>
                 <Border x:Name="HeaderCountBadge"
-                        Background="#1AFFFFFF"
-                        CornerRadius="6"
-                        Padding="5,1"
+                        Background="#1E60A5FA"
+                        CornerRadius="5"
+                        Padding="5,0.5"
                         Margin="6,0,0,0"
                         VerticalAlignment="Center"
                         Visibility="Collapsed">
                     <TextBlock x:Name="HeaderCountText"
                                Text="0"
                                Foreground="#93C5FD"
-                               FontSize="8.5"
+                               FontSize="8"
                                FontWeight="SemiBold"/>
                 </Border>
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="TestNotifButton"
-                        Content="Test"
-                        Style="{StaticResource NotifPillButtonStyle}"
-                        Margin="0,0,4,0"
-                        ToolTip="Kirim contoh notifikasi uji"
-                        Click="TestNotifButton_Click"/>
                 <Button x:Name="MarkReadButton"
-                        Content="Dibaca"
-                        Style="{StaticResource NotifPillButtonStyle}"
-                        Margin="0,0,4,0"
+                        Style="{StaticResource NotifGhostMarkReadStyle}"
+                        Margin="0,0,2,0"
                         Visibility="Collapsed"
                         ToolTip="Tandai semua sudah dibaca"
-                        Click="MarkReadButton_Click"/>
+                        Click="MarkReadButton_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="M 1,4.5 L 3.2,6.8 L 7.5,1.8"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.25"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round"
+                              Width="8"
+                              Height="8"
+                              Margin="0,0,3.5,0"
+                              VerticalAlignment="Center"/>
+                        <TextBlock Text="Dibaca" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="ClearNotifsButton"
                         Content="Bersihkan"
-                        Style="{StaticResource NotifClearButtonStyle}"
+                        Style="{StaticResource NotifGhostClearStyle}"
                         Visibility="Collapsed"
                         ToolTip="Hapus semua riwayat notifikasi"
                         Click="ClearNotifsButton_Click"/>
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Notification Container (Empty State or Scrollable List) -->
+        <!-- Row 1: Subtle Header Separator -->
         <Border Grid.Row="1"
-                Background="#09FFFFFF"
-                BorderBrush="#14FFFFFF"
-                BorderThickness="1"
-                CornerRadius="9"
-                Padding="4,3"
-                MinHeight="68"
-                MaxHeight="72">
-            <Grid>
-                <!-- Empty State -->
-                <StackPanel x:Name="EmptyStatePanel"
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                        <Path Data="M 6,1.2 C 4.1,1.2 2.8,2.6 2.8,4.6 V 7.2 L 1.6,8.6 H 10.4 L 9.2,7.2 V 4.6 C 9.2,2.6 7.9,1.2 6,1.2 Z M 4.7,9.6 A 1.3,1.3 0 0 0 7.3,9.6"
-                              Stroke="#60A5FA"
-                              StrokeThickness="1.35"
-                              StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round"
-                              StrokeLineJoin="Round"
-                              Width="11"
-                              Height="11"
-                              Margin="0,0,5,0"
-                              VerticalAlignment="Center"/>
-                        <TextBlock Text="Belum ada notifikasi"
-                                   Foreground="#E5E7EB"
-                                   FontSize="10"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"/>
-                    </StackPanel>
-                    <TextBlock x:Name="EmptyStatusText"
-                               Text="WhatsApp, Discord, sistem &amp; Timer muncul di sini"
-                               Foreground="#68FFFFFF"
-                               FontSize="8"
-                               Margin="0,2,0,0"
-                               TextTrimming="CharacterEllipsis"
-                               HorizontalAlignment="Center"/>
-                    <Button x:Name="OpenPermSettingsButton"
-                            Content="Buka Settings Izin Windows"
-                            Style="{StaticResource NotifPillButtonStyle}"
-                            Margin="0,4,0,0"
-                            Visibility="Collapsed"
-                            Click="OpenPermSettingsButton_Click"/>
-                </StackPanel>
+                Height="1"
+                Background="#12FFFFFF"
+                Margin="2,0,2,2"/>
 
-                <!-- Scrollable Notification List -->
-                <ScrollViewer x:Name="NotifScrollViewer"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Visibility="Collapsed">
-                    <ItemsControl x:Name="NotifItemsControl">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
+        <!-- Row 2: Frameless List / Empty State -->
+        <Grid Grid.Row="2" MinHeight="66" MaxHeight="72">
+            <!-- Empty State -->
+            <StackPanel x:Name="EmptyStatePanel"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Path Data="M 6,1.2 C 4.1,1.2 2.8,2.6 2.8,4.6 V 7.2 L 1.6,8.6 H 10.4 L 9.2,7.2 V 4.6 C 9.2,2.6 7.9,1.2 6,1.2 Z M 4.7,9.6 A 1.3,1.3 0 0 0 7.3,9.6"
+                          Stroke="#60A5FA"
+                          StrokeThickness="1.35"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"
+                          Width="11"
+                          Height="11"
+                          Margin="0,0,5,0"
+                          VerticalAlignment="Center"/>
+                    <TextBlock Text="Belum ada notifikasi"
+                               Foreground="#E5E7EB"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock x:Name="EmptyStatusText"
+                           Text="WhatsApp, Discord, sistem &amp; Timer muncul di sini"
+                           Foreground="#60FFFFFF"
+                           FontSize="8"
+                           Margin="0,2,0,0"
+                           TextTrimming="CharacterEllipsis"
+                           HorizontalAlignment="Center"/>
+                <Button x:Name="OpenPermSettingsButton"
+                        Content="Buka Settings Izin Windows"
+                        Style="{StaticResource NotifPermPillButtonStyle}"
+                        Margin="0,5,0,0"
+                        Visibility="Collapsed"
+                        Click="OpenPermSettingsButton_Click"/>
+            </StackPanel>
+
+            <!-- Scrollable Frameless Notification Feed -->
+            <ScrollViewer x:Name="NotifScrollViewer"
+                          VerticalAlignment="Top"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="0,0,2,0"
+                          Visibility="Collapsed">
+                <ScrollViewer.Resources>
+                    <Style TargetType="ScrollBar">
+                        <Setter Property="OverridesDefaultStyle" Value="True"/>
+                        <Setter Property="Width" Value="4"/>
+                        <Setter Property="MinWidth" Value="4"/>
+                        <Setter Property="Template" Value="{StaticResource NotifSlimScrollBarTemplate}"/>
+                    </Style>
+                </ScrollViewer.Resources>
+
+                <ItemsControl x:Name="NotifItemsControl">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel>
                                 <Border x:Name="RowBorder"
-                                        Background="#08FFFFFF"
-                                        BorderBrush="Transparent"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="5,3"
-                                        Margin="0,1"
+                                        Background="Transparent"
+                                        CornerRadius="7"
+                                        Padding="6,4"
+                                        Margin="0,0.5"
                                         Cursor="Hand"
                                         ToolTip="{Binding Body}"
                                         MouseLeftButtonDown="NotificationRow_MouseLeftButtonDown">
@@ -230,83 +348,128 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
 
-                                        <!-- App Initial Badge -->
-                                        <Border Grid.Column="0"
-                                                Width="18"
-                                                Height="18"
-                                                CornerRadius="5"
-                                                Background="{Binding BadgeBackgroundBrush}"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,6,0">
-                                            <TextBlock Text="{Binding AppInitial}"
-                                                       Foreground="{Binding BadgeBrush}"
-                                                       FontSize="9"
-                                                       FontWeight="Bold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"/>
-                                        </Border>
-
-                                        <!-- Notification Content -->
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock TextTrimming="CharacterEllipsis"
-                                                       FontSize="9.2">
-                                                <Run Text="{Binding AppName, Mode=OneWay}" Foreground="#93C5FD" FontWeight="SemiBold"/>
-                                                <Run Text=" · " Foreground="#55FFFFFF"/>
-                                                <Run Text="{Binding Title, Mode=OneWay}" Foreground="#F3F4F6" FontWeight="Medium"/>
-                                            </TextBlock>
-                                            <TextBlock x:Name="BodyLine"
-                                                       Text="{Binding Body}"
-                                                       Foreground="#8CFFFFFF"
-                                                       FontSize="8.2"
-                                                       TextTrimming="CharacterEllipsis"/>
-                                        </StackPanel>
-
-                                        <!-- Right: Unread Dot + Time + Hover Dismiss -->
-                                        <StackPanel Grid.Column="2"
-                                                    Orientation="Horizontal"
-                                                    VerticalAlignment="Center"
-                                                    Margin="5,0,0,0">
-                                            <Ellipse Width="5"
-                                                     Height="5"
+                                        <!-- App Badge + Corner Unread Dot -->
+                                        <Grid Grid.Column="0"
+                                              Width="22"
+                                              Height="22"
+                                              Margin="0,0,7,0"
+                                              VerticalAlignment="Center">
+                                            <Border Width="20"
+                                                    Height="20"
+                                                    CornerRadius="6"
+                                                    Background="{Binding BadgeBackgroundBrush}"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding AppInitial}"
+                                                           Foreground="{Binding BadgeBrush}"
+                                                           FontSize="9.5"
+                                                           FontWeight="SemiBold"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"/>
+                                            </Border>
+                                            <Ellipse x:Name="UnreadDot"
+                                                     Width="6"
+                                                     Height="6"
                                                      Fill="#60A5FA"
-                                                     Margin="0,0,4,0"
-                                                     VerticalAlignment="Center"
+                                                     Stroke="#FF000000"
+                                                     StrokeThickness="1.2"
+                                                     HorizontalAlignment="Right"
+                                                     VerticalAlignment="Top"
                                                      Visibility="{Binding IsUnread, Converter={StaticResource BoolToVis}}"/>
-                                            <TextBlock Text="{Binding TimeDisplay}"
-                                                       Foreground="#64FFFFFF"
-                                                       FontSize="8"
-                                                       VerticalAlignment="Center"/>
-                                            <Button x:Name="DismissBtn"
-                                                    Style="{StaticResource NotifRowDismissButtonStyle}"
-                                                    Margin="4,0,0,0"
-                                                    Visibility="Collapsed"
-                                                    ToolTip="Hapus notifikasi"
-                                                    Click="DismissRowButton_Click"/>
+                                        </Grid>
+
+                                        <!-- Title-First Notification Content -->
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBlock x:Name="TitleText"
+                                                           Grid.Column="0"
+                                                           Text="{Binding Title, Mode=OneWay}"
+                                                           Foreground="#D1D5DB"
+                                                           FontSize="9.6"
+                                                           FontWeight="Medium"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0"/>
+
+                                                <StackPanel Grid.Column="1"
+                                                            Orientation="Horizontal"
+                                                            VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding AppName, Mode=OneWay}"
+                                                               Foreground="#7AFFFFFF"
+                                                               FontSize="8.2"
+                                                               FontWeight="Medium"
+                                                               MaxWidth="88"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center"/>
+                                                    <TextBlock Text="·"
+                                                               Foreground="#48FFFFFF"
+                                                               FontSize="8.2"
+                                                               Margin="3.5,0,1.5,0"
+                                                               VerticalAlignment="Center"/>
+                                                    <Grid MinWidth="21" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="TimeText"
+                                                                   Text="{Binding TimeDisplay, Mode=OneWay}"
+                                                                   Foreground="#5CFFFFFF"
+                                                                   FontSize="8"
+                                                                   HorizontalAlignment="Right"
+                                                                   VerticalAlignment="Center"/>
+                                                        <Button x:Name="DismissBtn"
+                                                                Style="{StaticResource NotifRowDismissButtonStyle}"
+                                                                HorizontalAlignment="Right"
+                                                                VerticalAlignment="Center"
+                                                                Visibility="Collapsed"
+                                                                ToolTip="Hapus notifikasi"
+                                                                Click="DismissRowButton_Click"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <TextBlock x:Name="BodyLine"
+                                                       Text="{Binding Body, Mode=OneWay}"
+                                                       Foreground="#72FFFFFF"
+                                                       FontSize="8.3"
+                                                       Margin="0,1,0,0"
+                                                       TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
 
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding Body}" Value="">
-                                        <Setter TargetName="BodyLine" Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding IsUnread}" Value="True">
-                                        <Setter TargetName="RowBorder" Property="Background" Value="#1260A5FA"/>
-                                        <Setter TargetName="RowBorder" Property="BorderBrush" Value="#2A60A5FA"/>
-                                    </DataTrigger>
-                                    <Trigger SourceName="RowBorder" Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="RowBorder" Property="Background" Value="#16FFFFFF"/>
-                                        <Setter TargetName="DismissBtn" Property="Visibility" Value="Visible"/>
-                                    </Trigger>
-                                </DataTemplate.Triggers>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </Grid>
-        </Border>
+                                <!-- Subtle Indented Hairline Divider -->
+                                <Border x:Name="RowDivider"
+                                        Height="1"
+                                        Background="#0CFFFFFF"
+                                        Margin="34,0.5,6,0.5"/>
+                            </StackPanel>
+
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Body}" Value="">
+                                    <Setter TargetName="BodyLine" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="RowBorder" Property="ToolTip" Value="{x:Null}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsUnread}" Value="True">
+                                    <Setter TargetName="RowBorder" Property="Background" Value="#0660A5FA"/>
+                                    <Setter TargetName="TitleText" Property="Foreground" Value="#F9FAFB"/>
+                                    <Setter TargetName="TitleText" Property="FontWeight" Value="SemiBold"/>
+                                    <Setter TargetName="BodyLine" Property="Foreground" Value="#90FFFFFF"/>
+                                </DataTrigger>
+                                <Trigger SourceName="RowBorder" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RowBorder" Property="Background" Value="#12FFFFFF"/>
+                                    <Setter TargetName="RowDivider" Property="Opacity" Value="0"/>
+                                    <Setter TargetName="TimeText" Property="Visibility" Value="Hidden"/>
+                                    <Setter TargetName="DismissBtn" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </UserControl>

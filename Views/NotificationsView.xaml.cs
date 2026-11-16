@@ -12,6 +12,10 @@ namespace PillNotch.Views
     {
         private static readonly Brush ActiveDotBrush = FreezeBrush(Color.FromRgb(0x34, 0xD3, 0x99));
         private static readonly Brush WarningDotBrush = FreezeBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+        private static readonly Brush UnreadBadgeBgBrush = FreezeBrush(Color.FromArgb(0x20, 0x60, 0xA5, 0xFA));
+        private static readonly Brush UnreadBadgeFgBrush = FreezeBrush(Color.FromRgb(0x93, 0xC5, 0xFD));
+        private static readonly Brush ReadBadgeBgBrush = FreezeBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        private static readonly Brush ReadBadgeFgBrush = FreezeBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
 
         private readonly NotificationListenerService _notificationService;
 
@@ -64,11 +68,15 @@ namespace PillNotch.Views
             if (unread > 0)
             {
                 HeaderCountBadge.Visibility = Visibility.Visible;
+                HeaderCountBadge.Background = UnreadBadgeBgBrush;
+                HeaderCountText.Foreground = UnreadBadgeFgBrush;
                 HeaderCountText.Text = $"{unread} baru";
             }
             else if (total > 0)
             {
                 HeaderCountBadge.Visibility = Visibility.Visible;
+                HeaderCountBadge.Background = ReadBadgeBgBrush;
+                HeaderCountText.Foreground = ReadBadgeFgBrush;
                 HeaderCountText.Text = total.ToString();
             }
             else
@@ -106,11 +114,6 @@ namespace PillNotch.Views
             {
                 _notificationService.RemoveNotification(item);
             }
-        }
-
-        private void TestNotifButton_Click(object sender, RoutedEventArgs e)
-        {
-            _notificationService.TriggerTestNotification();
         }
 
         private void MarkReadButton_Click(object sender, RoutedEventArgs e)
