@@ -1,3 +1,15 @@
+# CMake / Native C++ build outputs
+build/
+out/
+cmake-build-*/
+packaging/sparse/Assets/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.exp
+
 # .NET / MSBuild build outputs & caches
 [Bb]in/
 [Oo]bj/
