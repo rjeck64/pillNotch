@@ -39,27 +39,32 @@ namespace PillNotch.Services
             }
         }
 
+        private static readonly Dictionary<string, (System.Windows.Media.Brush Fg, System.Windows.Media.Brush Bg)> BadgeBrushCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
         public string BadgeColorHex => ResolveAppBadgeColorHex(AppName, SourceKind);
 
-        public System.Windows.Media.Brush BadgeBrush
-        {
-            get
-            {
-                var c = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(BadgeColorHex);
-                var b = new System.Windows.Media.SolidColorBrush(c);
-                b.Freeze();
-                return b;
-            }
-        }
+        public System.Windows.Media.Brush BadgeBrush => GetCachedBadgeBrushes(BadgeColorHex).Fg;
 
-        public System.Windows.Media.Brush BadgeBackgroundBrush
+        public System.Windows.Media.Brush BadgeBackgroundBrush => GetCachedBadgeBrushes(BadgeColorHex).Bg;
+
+        private static (System.Windows.Media.Brush Fg, System.Windows.Media.Brush Bg) GetCachedBadgeBrushes(string hex)
         {
-            get
+            lock (BadgeBrushCache)
             {
-                var c = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(BadgeColorHex);
-                var b = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, c.R, c.G, c.B));
-                b.Freeze();
-                return b;
+                if (BadgeBrushCache.TryGetValue(hex, out var pair))
+                {
+                    return pair;
+                }
+
+                var c = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+                var fg = new System.Windows.Media.SolidColorBrush(c);
+                fg.Freeze();
+                var bg = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, c.R, c.G, c.B));
+                bg.Freeze();
+                pair = (fg, bg);
+                BadgeBrushCache[hex] = pair;
+                return pair;
             }
         }
 
@@ -131,6 +136,8 @@ namespace PillNotch.Services
         private uint _nextSyntheticId = 900_000_000;
         private bool _useWinRtListener;
         private bool _canReadWpnDb;
+        private bool _hasInitialWpnStamp;
+        private (long DbTicks, long DbSize, long WalTicks, long WalSize) _lastWpnDbStamp;
         private bool _disposed;
 
         public ObservableCollection<NotchNotificationItem> RecentNotifications { get; } = new();
@@ -407,18 +414,45 @@ namespace PillNotch.Services
 
             if (_canReadWpnDb || !_useWinRtListener || merged.Count == 0)
             {
-                foreach (var dbItem in ReadToastsFromWpnDatabase())
+                var stamp = ReadWpnFileStamp();
+                if (!_hasInitialWpnStamp || stamp != _lastWpnDbStamp)
                 {
-                    string sig = $"{dbItem.AppName}|{dbItem.Title}|{dbItem.Body}";
-                    if (seenIds.Add(dbItem.NotificationId) && !seenSignatures.Contains(sig))
+                    _lastWpnDbStamp = stamp;
+                    _hasInitialWpnStamp = true;
+
+                    foreach (var dbItem in ReadToastsFromWpnDatabase())
                     {
-                        merged.Add(dbItem);
-                        seenSignatures.Add(sig);
+                        string sig = $"{dbItem.AppName}|{dbItem.Title}|{dbItem.Body}";
+                        if (seenIds.Add(dbItem.NotificationId) && !seenSignatures.Contains(sig))
+                        {
+                            merged.Add(dbItem);
+                            seenSignatures.Add(sig);
+                        }
                     }
                 }
             }
 
             return merged;
+        }
+
+        private static (long DbTicks, long DbSize, long WalTicks, long WalSize) ReadWpnFileStamp()
+        {
+            try
+            {
+                string dbPath = GetWpnDatabasePath();
+                string walPath = dbPath + "-wal";
+                var dbInfo = new FileInfo(dbPath);
+                long dbTicks = dbInfo.Exists ? dbInfo.LastWriteTimeUtc.Ticks : 0;
+                long dbSize = dbInfo.Exists ? dbInfo.Length : 0;
+                var walInfo = new FileInfo(walPath);
+                long walTicks = walInfo.Exists ? walInfo.LastWriteTimeUtc.Ticks : 0;
+                long walSize = walInfo.Exists ? walInfo.Length : 0;
+                return (dbTicks, dbSize, walTicks, walSize);
+            }
+            catch
+            {
+                return default;
+            }
         }
 
         private static NotchNotificationItem? ParseWinRtNotification(UserNotification userNotification)
@@ -479,14 +513,6 @@ namespace PillNotch.Services
                 IsRead = false
             };
             PublishNotification(item);
-        }
-
-        public void TriggerTestNotification()
-        {
-            PublishInternalNotification(
-                "PillNotch",
-                "Notifikasi Terhubung",
-                "Notifikasi WhatsApp, Discord, Snipping Tool & sistem akan muncul di sini.");
         }
 
         private void PublishNotification(NotchNotificationItem item)

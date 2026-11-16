@@ -249,14 +249,25 @@ namespace PillNotch.Services
 
         private void CacheResult(string key, LyricsResult? result)
         {
-            if (_cache.Count > 120)
+            var now = DateTimeOffset.UtcNow;
+            if (_cache.Count >= 48)
             {
-                _cache.Clear();
+                foreach (var entry in _cache)
+                {
+                    if (entry.Value.ExpiresAtUtc <= now)
+                    {
+                        _cache.TryRemove(entry.Key, out _);
+                    }
+                }
+                if (_cache.Count >= 48)
+                {
+                    _cache.Clear();
+                }
             }
             var ttl = result != null && result.IsSynced
                 ? TimeSpan.FromMinutes(45)
                 : (result != null ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(15));
-            _cache[key] = (result, DateTimeOffset.UtcNow + ttl);
+            _cache[key] = (result, now + ttl);
         }
 
         private static List<TrackQuery> BuildQueryCandidates(string rawTitle, string rawArtist)

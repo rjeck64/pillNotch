@@ -50,12 +50,8 @@ namespace PillNotch.Services
         private GlobalSystemMediaTransportControlsSession? _currentSession;
         private readonly object _sessionLock = new();
         private readonly object _stateLock = new();
-        private readonly object _traceLock = new();
         private bool _disposed;
         private long _refreshGeneration;
-
-        private static readonly string SeekTraceLogPath =
-            Path.Combine(Path.GetTempPath(), "pillnotch_seek_trace.log");
 
         // Post-seek anchor guards against browser SMTC resetting Timeline.Position to 0:00 / rejecting COM ack on seek
         private bool _hasSeekAnchor;
@@ -74,30 +70,6 @@ namespace PillNotch.Services
         public event Action<NotchMediaState>? MediaStateChanged;
 
         public NotchMediaState CurrentState { get; private set; } = new();
-
-        public void LogSeekTrace(string message)
-        {
-            try
-            {
-                lock (_traceLock)
-                {
-                    if (File.Exists(SeekTraceLogPath))
-                    {
-                        var info = new FileInfo(SeekTraceLogPath);
-                        if (info.Length > 64 * 1024)
-                        {
-                            File.WriteAllText(SeekTraceLogPath, $"[{DateTimeOffset.Now:O}] [TRACE ROTATED]\r\n");
-                        }
-                    }
-
-                    File.AppendAllText(SeekTraceLogPath, $"[{DateTimeOffset.Now:O}] {message}\r\n");
-                }
-            }
-            catch
-            {
-                // Ignore trace IO errors.
-            }
-        }
 
         public async Task InitializeAsync()
         {
@@ -122,7 +94,6 @@ namespace PillNotch.Services
             try
             {
                 var next = sender.GetCurrentSession();
-                LogSeekTrace($"CurrentSessionChanged -> {(next == null ? "<null>" : next.SourceAppUserModelId)}");
                 AttachToSession(next);
                 await RefreshMediaStateAsync();
             }
@@ -181,7 +152,6 @@ namespace PillNotch.Services
                 if (timeline == null) return;
 
                 NotchMediaState updated;
-                string? traceLine = null;
                 lock (_stateLock)
                 {
                     if (!CurrentState.HasSession) return;
@@ -191,7 +161,7 @@ namespace PillNotch.Services
                     var duration = rawDuration > TimeSpan.Zero ? rawDuration : CurrentState.Duration;
                     var resolvedUpdatedAt = ResolveTimelineTimestamp(timeline.LastUpdatedTime);
 
-                    var (effPos, effUpdatedAt, decision) = ResolveEffectiveTimelineLocked(
+                    var (effPos, effUpdatedAt, _) = ResolveEffectiveTimelineLocked(
                         CurrentState.Title,
                         CurrentState.Artist,
                         CurrentState.IsPlaying,
@@ -200,11 +170,6 @@ namespace PillNotch.Services
                         timeline.LastUpdatedTime,
                         resolvedUpdatedAt,
                         duration);
-
-                    if (_hasSeekAnchor || (DateTimeOffset.UtcNow - _seekOriginalAtUtc) < TimeSpan.FromSeconds(15))
-                    {
-                        traceLine = $"TimelineChanged rawPos={rawPos:c} rawDur={rawDuration:c} rawUpd={timeline.LastUpdatedTime:O} -> effPos={effPos:c} dur={duration:c} anchor={_hasSeekAnchor} ({decision})";
-                    }
 
                     updated = new NotchMediaState
                     {
@@ -222,7 +187,6 @@ namespace PillNotch.Services
                     CurrentState = updated;
                 }
 
-                if (traceLine != null) LogSeekTrace(traceLine);
                 MediaStateChanged?.Invoke(updated);
             }
             catch
@@ -283,7 +247,6 @@ namespace PillNotch.Services
 
                 if (session == null)
                 {
-                    LogSeekTrace($"Refresh({reason}) session=null -> PublishEmpty");
                     PublishState(new NotchMediaState());
                     return;
                 }
@@ -335,7 +298,6 @@ namespace PillNotch.Services
                 catch { }
 
                 NotchMediaState state;
-                string? traceLine = null;
                 lock (_stateLock)
                 {
                     if (System.Threading.Interlocked.Read(ref _refreshGeneration) != myGen)
@@ -369,7 +331,7 @@ namespace PillNotch.Services
                         : (sameTrack ? CurrentState.Duration : TimeSpan.Zero);
                     BitmapImage? resolvedArt = albumArt ?? (sameTrack ? CurrentState.AlbumArt : null);
 
-                    var (effPos, effUpdatedAt, decision) = ResolveEffectiveTimelineLocked(
+                    var (effPos, effUpdatedAt, _) = ResolveEffectiveTimelineLocked(
                         title,
                         artist,
                         isPlaying,
@@ -378,11 +340,6 @@ namespace PillNotch.Services
                         rawLastUpdated,
                         updatedAt,
                         duration);
-
-                    if (_hasSeekAnchor || (DateTimeOffset.UtcNow - _seekOriginalAtUtc) < TimeSpan.FromSeconds(15))
-                    {
-                        traceLine = $"Refresh({reason}) rawTitle='{rawTitle}' rawArtist='{rawArtist}' play={isPlaying} rawPos={position:c} rawDur={rawDuration:c} rawUpd={rawLastUpdated:O} -> effPos={effPos:c} dur={duration:c} anchor={_hasSeekAnchor} ({decision})";
-                    }
 
                     state = new NotchMediaState
                     {
@@ -400,12 +357,10 @@ namespace PillNotch.Services
                     CurrentState = state;
                 }
 
-                if (traceLine != null) LogSeekTrace(traceLine);
                 MediaStateChanged?.Invoke(state);
             }
-            catch (Exception ex)
+            catch
             {
-                LogSeekTrace($"Refresh({reason}) ERR: {ex.GetType().Name}: {ex.Message}");
                 bool sessionStillPresent;
                 lock (_sessionLock) sessionStillPresent = _currentSession != null;
                 if (!sessionStillPresent)
@@ -482,19 +437,16 @@ namespace PillNotch.Services
             lock (_sessionLock) session = _currentSession;
             if (session == null)
             {
-                LogSeekTrace($"SeekAsync({position:c}) aborted: _currentSession is null");
                 return;
             }
 
             TimeSpan targetPos;
             NotchMediaState optimisticState;
-            string traceLine;
 
             lock (_stateLock)
             {
                 if (!CurrentState.HasSession)
                 {
-                    LogSeekTrace($"SeekAsync({position:c}) aborted: CurrentState.HasSession is false");
                     return;
                 }
 
@@ -518,8 +470,6 @@ namespace PillNotch.Services
                 _preSeekRawPosition = _lastRawSmTcPosition;
                 _preSeekRawUpdatedTime = _lastRawSmTcUpdatedTime;
 
-                traceLine = $"SeekAsync target={targetPos:c} dur={CurrentState.Duration:c} playing={CurrentState.IsPlaying} preRaw={_preSeekRawPosition:c} preUpd={_preSeekRawUpdatedTime:O} track='{_seekTrackSignature}'";
-
                 optimisticState = new NotchMediaState
                 {
                     HasSession = CurrentState.HasSession,
@@ -536,7 +486,6 @@ namespace PillNotch.Services
                 CurrentState = optimisticState;
             }
 
-            LogSeekTrace(traceLine);
             MediaStateChanged?.Invoke(optimisticState);
 
             try
@@ -544,12 +493,11 @@ namespace PillNotch.Services
                 // Some browser SMTC implementations move audio via seekto while still returning false when MaxSeekTime==0;
                 // therefore keep the seek anchor active regardless of the COM return boolean.
                 long ticks = Math.Max(0L, targetPos.Ticks);
-                bool ok = await session.TryChangePlaybackPositionAsync(ticks);
-                LogSeekTrace($"TryChangePlaybackPositionAsync({targetPos:c}) -> ok={ok}");
+                await session.TryChangePlaybackPositionAsync(ticks);
             }
-            catch (Exception ex)
+            catch
             {
-                LogSeekTrace($"TryChangePlaybackPositionAsync({targetPos:c}) ERR: {ex.GetType().Name}: {ex.Message}");
+                // Ignore browser SMTC COM errors during seek.
             }
         }
 

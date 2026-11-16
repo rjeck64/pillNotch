@@ -145,36 +145,6 @@ namespace PillNotch.Services
             return $"{audio}  •  {bright}";
         }
 
-        public void TriggerTestVolumeOsd()
-        {
-            var (percent, muted) = GetCurrentVolume();
-            EmitOsd(new SystemOsdEvent
-            {
-                Kind = SystemOsdKind.Volume,
-                Label = muted ? "Volume (Mute)" : "Volume",
-                ValueText = muted ? "Muted" : $"{percent}%",
-                Percent = percent,
-                IsMuted = muted,
-                IsActive = !muted && percent > 0,
-                IsInteractiveSlider = true
-            });
-        }
-
-        public void TriggerTestBrightnessOsd()
-        {
-            int percent = ReadCurrentBrightnessPercent();
-            if (percent < 0) percent = 75;
-            EmitOsd(new SystemOsdEvent
-            {
-                Kind = SystemOsdKind.Brightness,
-                Label = "Brightness",
-                ValueText = $"{percent}%",
-                Percent = percent,
-                IsActive = percent > 0,
-                IsInteractiveSlider = true
-            });
-        }
-
         public (int percent, bool isMuted) GetCurrentVolume()
         {
             lock (_audioLock)

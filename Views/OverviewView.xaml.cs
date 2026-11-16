@@ -432,7 +432,6 @@ namespace PillNotch.Views
             if (sender is FrameworkElement fe && fe.Tag is LyricLineDisplayItem item)
             {
                 e.Handled = true;
-                _mediaService.LogSeekTrace($"UI LyricLine_Click idx={item.OriginalIndex} ts={item.Timestamp:c} text='{item.Text}'");
                 _ = _mediaService.SeekAsync(item.Timestamp);
             }
         }

@@ -129,6 +129,38 @@ namespace PillNotch
         private CancellationTokenSource? _lyricsCts;
         private LyricsResult? _currentLyrics;
         private string _lastCollapsedDisplayText = string.Empty;
+        private string _lastClockText = string.Empty;
+
+        private static readonly DoubleAnimationUsingKeyFrames MascotBlinkAnim = CreateMascotBlinkAnim();
+        private static readonly ThicknessAnimationUsingKeyFrames MascotShiftAnim = CreateMascotShiftAnim();
+        private static readonly double[][] CollapsedEqFrames =
+        {
+            new[] { 3.0, 8.0, 4.5, 9.5, 5.0 },
+            new[] { 7.0, 3.5, 9.5, 4.5, 8.0 },
+            new[] { 9.5, 6.5, 3.5, 8.0, 3.0 },
+            new[] { 4.5, 9.5, 6.5, 3.0, 7.0 },
+            new[] { 7.0, 4.5, 8.5, 6.5, 9.5 }
+        };
+
+        private static DoubleAnimationUsingKeyFrames CreateMascotBlinkAnim()
+        {
+            var anim = new DoubleAnimationUsingKeyFrames();
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(7.5, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(0.8, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(70))));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(7.5, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160))));
+            anim.Freeze();
+            return anim;
+        }
+
+        private static ThicknessAnimationUsingKeyFrames CreateMascotShiftAnim()
+        {
+            var anim = new ThicknessAnimationUsingKeyFrames();
+            anim.KeyFrames.Add(new LinearThicknessKeyFrame(new Thickness(0, 0, 4, 0), KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            anim.KeyFrames.Add(new LinearThicknessKeyFrame(new Thickness(2, 0, 2, 0), KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120))));
+            anim.KeyFrames.Add(new LinearThicknessKeyFrame(new Thickness(0, 0, 4, 0), KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(650))));
+            anim.Freeze();
+            return anim;
+        }
 
         // Smooth VSync spring physics state (Width, Height, CornerRadius)
         private double _animWidth = 150;
@@ -655,10 +687,23 @@ namespace PillNotch
 
         private void UpdateSyncedLyricDisplay(NotchMediaState state)
         {
-            var estPos = state.GetEstimatedPosition();
-            _overviewView?.UpdateActiveLyricLine(estPos);
+            bool updateOverview = _visualState == IslandVisualState.Expanded &&
+                                  string.Equals(_currentTabKey, "TabMusic", StringComparison.Ordinal);
+            bool updateCollapsed = _settings.ShowMediaInCollapsedPill &&
+                                   _visualState == IslandVisualState.Collapsed &&
+                                   !_isAutoHidden &&
+                                   state.HasSession &&
+                                   state.IsPlaying;
 
-            if (_settings.ShowMediaInCollapsedPill && state.HasSession && state.IsPlaying)
+            if (!updateOverview && !updateCollapsed) return;
+
+            var estPos = state.GetEstimatedPosition();
+            if (updateOverview)
+            {
+                _overviewView?.UpdateActiveLyricLine(estPos);
+            }
+
+            if (updateCollapsed)
             {
                 string displayLine = ResolveCollapsedDisplayText(state, estPos);
                 SetCollapsedDisplayText(displayLine);
@@ -1129,42 +1174,29 @@ namespace PillNotch
         #region Mascot Eyes, Equalizer & Collapsed Single-Line Lyric Marquee
         private void MascotEyesTimer_Tick(object? sender, EventArgs e)
         {
-            if (_visualState != IslandVisualState.Collapsed || (_settings.ShowMediaInCollapsedPill && _mediaService.CurrentState.IsPlaying))
+            if (_isAutoHidden ||
+                _visualState != IslandVisualState.Collapsed ||
+                MascotEyesPanel.Visibility != Visibility.Visible ||
+                (_settings.ShowMediaInCollapsedPill && _mediaService.CurrentState.IsPlaying))
             {
                 return;
             }
 
             _mascotTick++;
-
-            var blinkAnim = new DoubleAnimationUsingKeyFrames();
-            blinkAnim.KeyFrames.Add(new LinearDoubleKeyFrame(7.5, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            blinkAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.8, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(70))));
-            blinkAnim.KeyFrames.Add(new LinearDoubleKeyFrame(7.5, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160))));
-
-            LeftEye.BeginAnimation(HeightProperty, blinkAnim);
-            RightEye.BeginAnimation(HeightProperty, blinkAnim);
+            LeftEye.BeginAnimation(HeightProperty, MascotBlinkAnim);
+            RightEye.BeginAnimation(HeightProperty, MascotBlinkAnim);
 
             if (_mascotTick % 4 == 0)
             {
-                var shiftAnim = new ThicknessAnimationUsingKeyFrames();
-                shiftAnim.KeyFrames.Add(new LinearThicknessKeyFrame(new Thickness(0, 0, 4, 0), KeyTime.FromTimeSpan(TimeSpan.Zero)));
-                shiftAnim.KeyFrames.Add(new LinearThicknessKeyFrame(new Thickness(2, 0, 2, 0), KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120))));
-                shiftAnim.KeyFrames.Add(new LinearThicknessKeyFrame(new Thickness(0, 0, 4, 0), KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(650))));
-                LeftEye.BeginAnimation(MarginProperty, shiftAnim);
+                LeftEye.BeginAnimation(MarginProperty, MascotShiftAnim);
             }
         }
 
         private void CollapsedEqTimer_Tick(object? sender, EventArgs e)
         {
+            if (_isAutoHidden) return;
             _eqTick++;
-            double[] heights = (_eqTick % 5) switch
-            {
-                0 => new[] { 3.0, 8.0, 4.5, 9.5, 5.0 },
-                1 => new[] { 7.0, 3.5, 9.5, 4.5, 8.0 },
-                2 => new[] { 9.5, 6.5, 3.5, 8.0, 3.0 },
-                3 => new[] { 4.5, 9.5, 6.5, 3.0, 7.0 },
-                _ => new[] { 7.0, 4.5, 8.5, 6.5, 9.5 }
-            };
+            double[] heights = CollapsedEqFrames[_eqTick % CollapsedEqFrames.Length];
 
             CEq1.Height = heights[0];
             CEq2.Height = heights[1];
@@ -1227,7 +1259,7 @@ namespace PillNotch
                 string text = ResolveCollapsedDisplayText(state, state.GetEstimatedPosition());
                 SetCollapsedDisplayText(text, triggerResize: false);
 
-                if (!_collapsedEqTimer.IsEnabled) _collapsedEqTimer.Start();
+                if (!_isAutoHidden && !_collapsedEqTimer.IsEnabled) _collapsedEqTimer.Start();
             }
             else
             {
@@ -1555,7 +1587,12 @@ namespace PillNotch
 
         private void UpdateClock()
         {
-            CollapsedClockText.Text = DateTime.Now.ToString("HH:mm");
+            string now = DateTime.Now.ToString("HH:mm");
+            if (!string.Equals(now, _lastClockText, StringComparison.Ordinal))
+            {
+                _lastClockText = now;
+                CollapsedClockText.Text = now;
+            }
         }
 
         private void UpdatePinVisuals()
@@ -2535,7 +2572,13 @@ namespace PillNotch
             if (!hidden)
             {
                 _trimMemoryTimer.Stop();
+                UpdateClock();
+                if (!_clockTimer.IsEnabled) _clockTimer.Start();
                 if (!_mascotEyesTimer.IsEnabled) _mascotEyesTimer.Start();
+                if (_settings.ShowMediaInCollapsedPill && _mediaService.CurrentState.HasSession && _mediaService.CurrentState.IsPlaying && !_collapsedEqTimer.IsEnabled)
+                {
+                    _collapsedEqTimer.Start();
+                }
                 Win32Helper.SetWindowClickThrough(this, false);
                 IslandBorder.IsHitTestVisible = true;
                 UpdateHardwareDemand();
@@ -2549,6 +2592,8 @@ namespace PillNotch
                     _manualForceVisible = false;
                 }
                 _mascotEyesTimer.Stop();
+                _collapsedEqTimer.Stop();
+                _clockTimer.Stop();
                 Win32Helper.SetWindowClickThrough(this, true);
                 IslandBorder.IsHitTestVisible = false;
                 UpdateHardwareDemand();

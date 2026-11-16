@@ -2261,7 +2261,7 @@
 
                                 <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
-                                <StackPanel local:SettingUi.SearchKeywords="izin status riwayat notifikasi test windows listener">
+                                <StackPanel local:SettingUi.SearchKeywords="izin status riwayat notifikasi windows listener">
                                     <Border Background="#10131A" BorderBrush="#1E2432" BorderThickness="1" CornerRadius="7" Padding="10,6" Margin="0,0,0,8">
                                         <TextBlock x:Name="NotificationStatusText"
                                                    Text="Status: Memeriksa izin..."
@@ -2279,10 +2279,6 @@
                                                 Style="{StaticResource SettingsActionButtonStyle}"
                                                 ToolTip="Buka privasi Notifications di Windows Settings."
                                                 Click="OpenWinNotifSettings_Click"/>
-                                        <Button Content="Test Pop-up"
-                                                Style="{StaticResource SettingsActionButtonStyle}"
-                                                ToolTip="Uji tampilan pop-up notifikasi di notch."
-                                                Click="TestPopup_Click"/>
                                     </WrapPanel>
 
                                     <TextBlock Text="Riwayat Terbaru" Foreground="#8E96A5" FontSize="11" Margin="0,2,0,5"/>
@@ -2385,25 +2381,14 @@
 
                                 <Border Tag="RowDivider" Style="{StaticResource RowDividerStyle}"/>
 
-                                <StackPanel local:SettingUi.SearchKeywords="status test osd volume brightness uji">
-                                    <Border Background="#10131A" BorderBrush="#1E2432" BorderThickness="1" CornerRadius="7" Padding="10,6" Margin="0,0,0,8">
+                                <StackPanel local:SettingUi.SearchKeywords="status osd volume brightness">
+                                    <Border Background="#10131A" BorderBrush="#1E2432" BorderThickness="1" CornerRadius="7" Padding="10,6">
                                         <TextBlock x:Name="SystemOsdStatusText"
                                                    Text="Status: Volume &amp; Brightness siap"
                                                    Foreground="#9CA3AF"
                                                    FontSize="11"
                                                    TextWrapping="Wrap"/>
                                     </Border>
-
-                                    <WrapPanel Orientation="Horizontal">
-                                        <Button Content="Test OSD Volume"
-                                                Style="{StaticResource SettingsActionButtonStyle}"
-                                                ToolTip="Simulasikan bar OSD Volume di notch."
-                                                Click="TestVolumeOsd_Click"/>
-                                        <Button Content="Test OSD Brightness"
-                                                Style="{StaticResource SettingsActionButtonStyle}"
-                                                ToolTip="Simulasikan bar OSD Brightness di notch."
-                                                Click="TestBrightnessOsd_Click"/>
-                                    </WrapPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

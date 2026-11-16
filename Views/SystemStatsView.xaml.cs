@@ -23,11 +23,24 @@ namespace PillNotch.Views
         private static readonly Color WarnAmberColor = Color.FromRgb(0xFB, 0xBF, 0x24);
         private static readonly Color HighRedColor = Color.FromRgb(0xF8, 0x71, 0x71);
 
+        private static readonly Brush CpuNormalBrush = FreezeBrush(CpuNormalColor);
+        private static readonly Brush RamNormalBrush = FreezeBrush(RamNormalColor);
+        private static readonly Brush GpuNormalBrush = FreezeBrush(GpuNormalColor);
+        private static readonly Brush WarnAmberBrush = FreezeBrush(WarnAmberColor);
+        private static readonly Brush HighRedBrush = FreezeBrush(HighRedColor);
+
         private static readonly Brush PrimaryTextBrush = Brushes.White;
-        private static readonly Brush WarnTextBrush = new SolidColorBrush(Color.FromRgb(0xFD, 0xE6, 0x8A));
-        private static readonly Brush HighTextBrush = new SolidColorBrush(Color.FromRgb(0xFC, 0xA5, 0xA5));
-        private static readonly Brush OnlineDotBrush = new SolidColorBrush(NetNormalColor);
-        private static readonly Brush OfflineDotBrush = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80));
+        private static readonly Brush WarnTextBrush = FreezeBrush(Color.FromRgb(0xFD, 0xE6, 0x8A));
+        private static readonly Brush HighTextBrush = FreezeBrush(Color.FromRgb(0xFC, 0xA5, 0xA5));
+        private static readonly Brush OnlineDotBrush = FreezeBrush(NetNormalColor);
+        private static readonly Brush OfflineDotBrush = FreezeBrush(Color.FromRgb(0x6B, 0x72, 0x80));
+
+        private static SolidColorBrush FreezeBrush(Color color)
+        {
+            var b = new SolidColorBrush(color);
+            b.Freeze();
+            return b;
+        }
 
         private readonly Queue<double> _cpuHistory = new();
         private readonly Queue<double> _ramHistory = new();
@@ -84,7 +97,7 @@ namespace PillNotch.Views
             // 1. CPU Card
             CpuText.Text = $"{snap.CpuPercent:0}%";
             CpuBar.Value = snap.CpuPercent;
-            var cpuAccent = ResolveSeverityBrush(snap.CpuPercent, CpuNormalColor);
+            var cpuAccent = ResolveSeverityBrush(snap.CpuPercent, CpuNormalBrush);
             ApplyMetricStyling(CpuText, CpuBar, CpuSparkLine, CpuSparkFill, CpuStatusDot, snap.CpuPercent, cpuAccent);
 
             bool showAdminChip = !snap.CpuTempCelsius.HasValue && !snap.IsAdmin;
@@ -115,7 +128,7 @@ namespace PillNotch.Views
             // 2. RAM Card
             RamPercentText.Text = $"{snap.RamPercent:0}%";
             RamBar.Value = snap.RamPercent;
-            var ramAccent = ResolveSeverityBrush(snap.RamPercent, RamNormalColor);
+            var ramAccent = ResolveSeverityBrush(snap.RamPercent, RamNormalBrush);
             ApplyMetricStyling(RamPercentText, RamBar, RamSparkLine, RamSparkFill, RamStatusDot, snap.RamPercent, ramAccent);
             RamDetailText.Text = $"{snap.RamUsedGb:0.0}/{snap.RamTotalGb:0.0}G";
             RamCard.ToolTip = BuildRamTooltip(snap);
@@ -124,7 +137,7 @@ namespace PillNotch.Views
             double gpuLoad = snap.GpuPercent ?? 0;
             GpuPercentText.Text = snap.GpuPercent.HasValue ? $"{gpuLoad:0}%" : "--";
             GpuBar.Value = gpuLoad;
-            var gpuAccent = ResolveSeverityBrush(gpuLoad, GpuNormalColor);
+            var gpuAccent = ResolveSeverityBrush(gpuLoad, GpuNormalBrush);
             ApplyMetricStyling(GpuPercentText, GpuBar, GpuSparkLine, GpuSparkFill, GpuStatusDot, gpuLoad, gpuAccent);
 
             if (snap.GpuTempCelsius.HasValue)
@@ -161,14 +174,11 @@ namespace PillNotch.Views
             RedrawAllSparklines();
         }
 
-        private static Brush ResolveSeverityBrush(double percent, Color normalColor)
+        private static Brush ResolveSeverityBrush(double percent, Brush normalBrush)
         {
-            Color target = percent >= 90
-                ? HighRedColor
-                : (percent >= 75 ? WarnAmberColor : normalColor);
-            var brush = new SolidColorBrush(target);
-            brush.Freeze();
-            return brush;
+            if (percent >= 90) return HighRedBrush;
+            if (percent >= 75) return WarnAmberBrush;
+            return normalBrush;
         }
 
         private static void ApplyMetricStyling(
@@ -205,6 +215,8 @@ namespace PillNotch.Views
 
         private void RedrawAllSparklines()
         {
+            if (CpuSparkCanvas.Visibility != Visibility.Visible) return;
+
             DrawSparkline(CpuSparkCanvas, CpuSparkLine, CpuSparkFill, _cpuHistory, 100.0);
             DrawSparkline(RamSparkCanvas, RamSparkLine, RamSparkFill, _ramHistory, 100.0);
             DrawSparkline(GpuSparkCanvas, GpuSparkLine, GpuSparkFill, _gpuHistory, 100.0);

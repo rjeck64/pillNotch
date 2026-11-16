@@ -1657,21 +1657,6 @@ namespace PillNotch
             NotificationListenerService.OpenWindowsNotificationSettings();
         }
 
-        private void TestPopup_Click(object sender, RoutedEventArgs e)
-        {
-            _notificationService.TriggerTestNotification();
-        }
-
-        private void TestVolumeOsd_Click(object sender, RoutedEventArgs e)
-        {
-            _systemOsdService?.TriggerTestVolumeOsd();
-        }
-
-        private void TestBrightnessOsd_Click(object sender, RoutedEventArgs e)
-        {
-            _systemOsdService?.TriggerTestBrightnessOsd();
-        }
-
         private void OpenAppDataFolder_Click(object sender, RoutedEventArgs e)
         {
             try

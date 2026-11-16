@@ -19,15 +19,18 @@ namespace PillNotch
         {
             base.OnStartup(e);
 
-            DispatcherUnhandledException += (s, args) =>
+            DispatcherUnhandledException += (_, args) =>
             {
-                System.Diagnostics.Debug.WriteLine($"[PillNotch ERROR] {args.Exception}");
-                Console.WriteLine($"[PillNotch ERROR] {args.Exception}");
+                Debug.WriteLine($"[PillNotch ERROR] {args.Exception}");
                 args.Handled = true;
             };
 
             bool isElevatedRestart = Array.Exists(e.Args, a => a == "--elevated");
+#if DEBUG
             bool isWatchMode = string.Equals(Environment.GetEnvironmentVariable("DOTNET_WATCH"), "1", StringComparison.Ordinal);
+#else
+            const bool isWatchMode = false;
+#endif
             _singleInstanceMutex = new Mutex(false, "PillNotch_SingleInstance_Mutex");
 
             try
@@ -39,6 +42,7 @@ namespace PillNotch
                 _ownsMutex = true;
             }
 
+#if DEBUG
             if (!_ownsMutex && isWatchMode)
             {
                 TerminateStaleSamePathInstances();
@@ -51,6 +55,7 @@ namespace PillNotch
                     _ownsMutex = true;
                 }
             }
+#endif
 
             if (!_ownsMutex)
             {
@@ -95,6 +100,7 @@ namespace PillNotch
             base.OnExit(e);
         }
 
+#if DEBUG
         private static void TerminateStaleSamePathInstances()
         {
             string? currentPath = Environment.ProcessPath;
@@ -123,5 +129,6 @@ namespace PillNotch
                 }
             }
         }
+#endif
     }
 }
