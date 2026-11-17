@@ -10,7 +10,9 @@
 #include "ui/D2DRenderer.hpp"
 #include "ui/OwnedTextPopup.hpp"
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,6 +20,7 @@ namespace pn {
 
 class SettingsWindow {
 public:
+    enum class UpdateCheckStatus { Idle, Checking, UpToDate, Available, Error };
     std::function<void()> onSettingsChanged;
     std::function<void()> onRecenterRequested;
     std::function<void()> onTestNotificationRequested;
@@ -49,6 +52,7 @@ private:
     void RenderToDc(HDC hdc);
     void SelectSectionName(const std::string& section);
     void RefreshRunningApps();
+    void StartUpdateCheck();
     void ApplyChange(bool notifyNotch = true);
 
     float DrawModuleWireframeCard(ID2D1DCRenderTarget* rt, float x, float y, float w, float h,
@@ -88,6 +92,12 @@ private:
 
     OwnedTextPopup _hexPopup;
     std::string _editingHexTarget;
+
+    UpdateCheckStatus _updateStatus = UpdateCheckStatus::Idle;
+    std::wstring _updateSubtitle;
+    std::wstring _updateLatestTag;
+    std::wstring _updateReleaseUrl;
+    std::shared_ptr<std::atomic<bool>> _aliveToken;
 };
 
 } // namespace pn

@@ -1,20 +1,61 @@
 #include "ui/SettingsWindow.hpp"
+#include "config/AppVersion.hpp"
 #include "ui/VectorIcons.hpp"
 #include "core/JsonLite.hpp"
 
 #include <commctrl.h>
 #include <shellapi.h>
+#include <winhttp.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <sstream>
+#include <thread>
 
 namespace pn {
 
 namespace {
 
 constexpr UINT kEditSearchId = 2001;
+constexpr UINT kWmUpdateCheckResult = WM_APP + 210;
+
+struct UpdateCheckOutcome {
+    SettingsWindow::UpdateCheckStatus status = SettingsWindow::UpdateCheckStatus::Error;
+    std::wstring subtitle;
+    std::wstring latestTag;
+    std::wstring releaseUrl;
+};
+
+std::array<int, 3> ParseSemVerTriple(const std::string& raw) {
+    std::array<int, 3> v{ 0, 0, 0 };
+    std::string s = raw;
+    while (!s.empty() && (s.front() == 'v' || s.front() == 'V' || s.front() == ' ')) {
+        s.erase(s.begin());
+    }
+    size_t pos = 0;
+    for (int i = 0; i < 3 && pos < s.size(); ++i) {
+        size_t end = pos;
+        while (end < s.size() && std::isdigit(static_cast<unsigned char>(s[end]))) ++end;
+        if (end > pos) {
+            try { v[i] = std::stoi(s.substr(pos, end - pos)); } catch (...) {}
+        }
+        if (end < s.size() && s[end] == '.') pos = end + 1;
+        else break;
+    }
+    return v;
+}
+
+int CompareSemVerStrings(const std::string& a, const std::string& b) {
+    auto va = ParseSemVerTriple(a);
+    auto vb = ParseSemVerTriple(b);
+    for (int i = 0; i < 3; ++i) {
+        if (va[i] != vb[i]) return va[i] < vb[i] ? -1 : 1;
+    }
+    return 0;
+}
 
 struct ThemePreset {
     const char* name;
@@ -70,7 +111,9 @@ VectorIconId TabIconForKey(const std::string& key) {
 
 } // namespace
 
-SettingsWindow::SettingsWindow(NotchSettings& settings) : _settings(settings) {}
+SettingsWindow::SettingsWindow(NotchSettings& settings)
+    : _settings(settings),
+      _updateSubtitle(L"Terpasang v" PILLNOTCH_VERSION_WSTR L" \x2022 Cek rilis terbaru di GitHub (rjeck64/pillNotch)") {}
 
 SettingsWindow::~SettingsWindow() {
     Close();
@@ -89,6 +132,89 @@ void SettingsWindow::SelectSectionName(const std::string& section) {
 
 void SettingsWindow::RefreshRunningApps() {
     _runningApps = Win32Helper::GetRunningTopLevelWindowApps(_hwnd);
+}
+
+void SettingsWindow::StartUpdateCheck() {
+    if (_updateStatus == UpdateCheckStatus::Checking || !_hwnd) return;
+    _updateStatus = UpdateCheckStatus::Checking;
+    _updateSubtitle = L"Memeriksa rilis terbaru di GitHub...";
+    InvalidateRect(_hwnd, nullptr, FALSE);
+
+    HWND hwnd = _hwnd;
+    auto alive = _aliveToken;
+    std::thread([hwnd, alive]() {
+        auto* out = new UpdateCheckOutcome{};
+        out->status = UpdateCheckStatus::Error;
+        out->subtitle = L"Gagal menghubungi GitHub Releases (cek koneksi internet)";
+        out->releaseUrl = PILLNOTCH_RELEASES_URL;
+
+        HINTERNET hSession = WinHttpOpen(
+            L"PillNotch-Updater/" PILLNOTCH_VERSION_WSTR,
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            WINHTTP_NO_PROXY_NAME,
+            WINHTTP_NO_PROXY_BYPASS,
+            0);
+        if (hSession) {
+            WinHttpSetTimeouts(hSession, 4500, 5000, 6000, 7500);
+            HINTERNET hConnect = WinHttpConnect(hSession, PILLNOTCH_REPO_HOST, INTERNET_DEFAULT_HTTPS_PORT, 0);
+            if (hConnect) {
+                HINTERNET hReq = WinHttpOpenRequest(
+                    hConnect, L"GET", PILLNOTCH_REPO_API_PATH,
+                    nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+                if (hReq) {
+                    const wchar_t* hdrs = L"Accept: application/vnd.github+json\r\nUser-Agent: PillNotch/" PILLNOTCH_VERSION_WSTR L"\r\n";
+                    WinHttpAddRequestHeaders(hReq, hdrs, static_cast<DWORD>(wcslen(hdrs)),
+                                             WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+                    if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                        WinHttpReceiveResponse(hReq, nullptr)) {
+                        DWORD statusCode = 0;
+                        DWORD sz = sizeof(statusCode);
+                        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                            WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
+                        if (statusCode == 404) {
+                            out->status = UpdateCheckStatus::UpToDate;
+                            out->subtitle = L"Versi v" PILLNOTCH_VERSION_WSTR L" aktif (belum ada tag rilis publik di GitHub)";
+                        } else if (statusCode >= 200 && statusCode < 300) {
+                            std::string body;
+                            DWORD avail = 0;
+                            char buf[8192];
+                            while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                                DWORD toRead = std::min<DWORD>(avail, sizeof(buf));
+                                DWORD read = 0;
+                                if (!WinHttpReadData(hReq, buf, toRead, &read) || read == 0) break;
+                                body.append(buf, read);
+                                if (body.size() > 512 * 1024) break;
+                            }
+                            JsonValue root;
+                            if (ParseJson(body, root)) {
+                                std::string tag = root.GetString("tag_name", "");
+                                std::string htmlUrl = root.GetString("html_url", "");
+                                if (!htmlUrl.empty()) out->releaseUrl = Utf8ToWide(htmlUrl);
+                                if (!tag.empty()) {
+                                    out->latestTag = Utf8ToWide(tag);
+                                    if (CompareSemVerStrings(tag, PILLNOTCH_VERSION_STR) > 0) {
+                                        out->status = UpdateCheckStatus::Available;
+                                        out->subtitle = L"Versi baru tersedia: " + out->latestTag + L" (terpasang v" PILLNOTCH_VERSION_WSTR L")";
+                                    } else {
+                                        out->status = UpdateCheckStatus::UpToDate;
+                                        out->subtitle = L"Anda sudah menggunakan versi terbaru (v" PILLNOTCH_VERSION_WSTR L")";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    WinHttpCloseHandle(hReq);
+                }
+                WinHttpCloseHandle(hConnect);
+            }
+            WinHttpCloseHandle(hSession);
+        }
+
+        if (!alive || !alive->load() || !IsWindow(hwnd) ||
+            !PostMessageW(hwnd, kWmUpdateCheckResult, 0, reinterpret_cast<LPARAM>(out))) {
+            delete out;
+        }
+    }).detach();
 }
 
 void SettingsWindow::ApplyChange(bool notifyNotch) {
@@ -191,11 +317,16 @@ void SettingsWindow::Show(HINSTANCE hInstance, const std::string& section) {
     };
 
     RefreshRunningApps();
+    _aliveToken = std::make_shared<std::atomic<bool>>(true);
     ShowWindow(_hwnd, SW_SHOWNORMAL);
     UpdateWindow(_hwnd);
 }
 
 void SettingsWindow::Close() {
+    if (_aliveToken) {
+        _aliveToken->store(false);
+        _aliveToken.reset();
+    }
     _hexPopup.Destroy();
     if (_searchEdit) {
         DestroyWindow(_searchEdit);
@@ -798,20 +929,45 @@ void SettingsWindow::RenderToDc(HDC hdc) {
 
     // PAGE 5: General & About
     if (searching || _activePage == 5) {
-        if (!searching) drawHeader(L"Umum & Tentang", L"Startup Windows, reset konfigurasi, dan info engine Native C++");
+        if (!searching) drawHeader(L"Umum & Tentang", L"Startup Windows, reset konfigurasi, info versi & pembaruan");
         drawToggle(L"Mulai Dalam Keadaan Terpin", L"Menjaga notch langsung terbuka saat aplikasi diluncurkan", _settings.startPinned, "tog_start_pinned");
         drawToggle(L"Jalankan Bersama Windows", L"Otomatis aktif saat masuk ke desktop Windows", Win32Helper::IsAutoStartEnabled(), "tog_autostart");
         drawActionBtn(L"Pusatkan Ulang Notch", L"Posisikan ulang notch ke tengah atas monitor utama", L"Pusatkan", "act_recenter");
         drawActionBtn(L"Buka Folder Konfigurasi", L"Buka direktori %AppData%\\PillNotch", L"Buka Folder", "act_open_appdata");
         drawActionBtn(L"Reset Semua Pengaturan", L"Kembalikan seluruh preferensi ke setelan bawaan", L"Reset", "act_reset", true);
 
-        if (!searching) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, y + 6, cx + cw, y + 66), 9, 9), cardBrush.get());
-            if (_bodyFmt && _subFmt) {
-                rt->DrawTextW(L"PillNotch Native C++20 Edition", 29, _bodyFmt.get(), D2D1::RectF(cx + 14, y + 14, cx + cw - 14, y + 34), whiteBrush.get());
-                rt->DrawTextW(L"Win32 + Direct2D Software + C++/WinRT + WinHTTP + WinSQLite3 (Zero .NET Overhead)", 82, _subFmt.get(), D2D1::RectF(cx + 14, y + 36, cx + cw - 14, y + 58), mutedBrush.get());
+        {
+            std::wstring updBtn = L"Cek Update";
+            std::string updAct = "act_check_update";
+            if (_updateStatus == UpdateCheckStatus::Checking) {
+                updBtn = L"Memeriksa...";
+            } else if (_updateStatus == UpdateCheckStatus::Available) {
+                updBtn = _updateLatestTag.empty() ? L"Unduh Rilis" : (L"Unduh " + _updateLatestTag);
+                updAct = "act_open_update";
             }
-            y += 76.0f;
+            drawActionBtn(L"Versi & Pembaruan (v" PILLNOTCH_VERSION_WSTR L")", _updateSubtitle.c_str(), updBtn.c_str(), updAct);
+        }
+
+        if (!searching) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, y + 6, cx + cw, y + 68), 9, 9), cardBrush.get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, y + 6, cx + cw, y + 68), 9, 9), cardBorderBrush.get(), 1.0f);
+            float vBx = cx + cw - 82.0f;
+            float vBy = y + 14.0f;
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(vBx, vBy, vBx + 68.0f, vBy + 20.0f), 6.0f, 6.0f),
+                isHov(vBx, vBy, 68.0f, 20.0f) ? accentBrush.get() : accentTintBrush.get());
+            if (_chipFmt) {
+                rt->DrawTextW(L"v" PILLNOTCH_VERSION_WSTR, static_cast<UINT32>(wcslen(L"v" PILLNOTCH_VERSION_WSTR)),
+                    _chipFmt.get(), D2D1::RectF(vBx, vBy, vBx + 68.0f, vBy + 20.0f),
+                    isHov(vBx, vBy, 68.0f, 20.0f) ? whiteBrush.get() : accentBrush.get());
+            }
+            _hits.push_back({ vBx, vBy, 68.0f, 20.0f, "act_open_releases", "", 0 });
+            if (_bodyFmt && _subFmt) {
+                const wchar_t* prodTitle = L"PillNotch Native C++20 Edition";
+                const wchar_t* prodSub = L"Win32 + Direct2D + C++/WinRT + WinHTTP + WinSQLite3 \x2022 Standalone Single-EXE";
+                rt->DrawTextW(prodTitle, static_cast<UINT32>(wcslen(prodTitle)), _bodyFmt.get(), D2D1::RectF(cx + 14, y + 14, vBx - 10, y + 34), whiteBrush.get());
+                rt->DrawTextW(prodSub, static_cast<UINT32>(wcslen(prodSub)), _subFmt.get(), D2D1::RectF(cx + 14, y + 36, cx + cw - 14, y + 58), mutedBrush.get());
+            }
+            y += 78.0f;
         }
     }
 
@@ -1094,7 +1250,29 @@ LRESULT SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         return 0;
                     }
                     if (a == "act_reset") { _settings.ResetDefaults(); ApplyChange(); return 0; }
+                    if (a == "act_check_update") { StartUpdateCheck(); return 0; }
+                    if (a == "act_open_update") {
+                        const wchar_t* url = _updateReleaseUrl.empty() ? PILLNOTCH_RELEASES_URL : _updateReleaseUrl.c_str();
+                        ShellExecuteW(hwnd, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
+                        return 0;
+                    }
+                    if (a == "act_open_releases") {
+                        ShellExecuteW(hwnd, L"open", PILLNOTCH_RELEASES_URL, nullptr, nullptr, SW_SHOWNORMAL);
+                        return 0;
+                    }
                 }
+            }
+            return 0;
+        }
+
+        case kWmUpdateCheckResult: {
+            std::unique_ptr<UpdateCheckOutcome> res(reinterpret_cast<UpdateCheckOutcome*>(lParam));
+            if (res) {
+                _updateStatus = res->status;
+                _updateSubtitle = res->subtitle;
+                _updateLatestTag = res->latestTag;
+                _updateReleaseUrl = res->releaseUrl;
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
