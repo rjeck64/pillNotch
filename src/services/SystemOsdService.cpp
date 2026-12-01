@@ -22,7 +22,6 @@ namespace pn {
 
 namespace {
 
-// Unique audio context GUID to avoid echoing PillNotch's own volume edits back as external events.
 constexpr GUID kPillNotchAudioContextGuid = {
     0x7A4B9F12, 0x3D6E, 0x4A18, { 0x9C, 0x22, 0x51, 0xE8, 0xB0, 0x04, 0xF3, 0x91 }
 };
@@ -34,7 +33,6 @@ double GetWindowDpiScale(HWND hwnd, const ScreenBounds& screen) {
 }
 
 bool IsWin11OrNewer() {
-    // Check kernel version reliably via RtlGetVersion in ntdll
     using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOEXW*);
     if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
         auto fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
@@ -90,141 +88,127 @@ bool IsNativeHardwareOsdWindow(HWND hwnd) {
            _stricmp(proc.c_str(), "ShellExperienceHost") == 0;
 }
 
-int TryReadWmiBrightnessDirect() {
+bool ConnectRootWmi(IWbemLocator** outLoc, IWbemServices** outSvc) {
+    *outLoc = nullptr;
+    *outSvc = nullptr;
     IWbemLocator* locator = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_IWbemLocator, reinterpret_cast<void**>(&locator))) || !locator) {
-        return -1;
+        return false;
     }
-
-    int result = -1;
     IWbemServices* svc = nullptr;
     BSTR ns = SysAllocString(L"ROOT\\WMI");
-    if (SUCCEEDED(locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc)) && svc) {
-        CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
-                          RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
-        IEnumWbemClassObject* enumerator = nullptr;
-        BSTR lang = SysAllocString(L"WQL");
-        BSTR query = SysAllocString(L"SELECT CurrentBrightness FROM WmiMonitorBrightness");
-        if (SUCCEEDED(svc->ExecQuery(lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator)) && enumerator) {
-            IWbemClassObject* obj = nullptr;
-            ULONG ret = 0;
-            if (SUCCEEDED(enumerator->Next(1500, 1, &obj, &ret)) && ret > 0 && obj) {
-                VARIANT v{};
-                VariantInit(&v);
-                if (SUCCEEDED(obj->Get(L"CurrentBrightness", 0, &v, nullptr, nullptr))) {
-                    if (v.vt == VT_UI1) result = std::clamp<int>(v.bVal, 0, 100);
-                    else if (v.vt == VT_I4) result = std::clamp<int>(v.lVal, 0, 100);
-                }
-                VariantClear(&v);
-                obj->Release();
-            }
-            enumerator->Release();
-        }
-        SysFreeString(query);
-        SysFreeString(lang);
-        svc->Release();
-    }
+    bool ok = SUCCEEDED(locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc)) && svc;
     SysFreeString(ns);
+    if (!ok) {
+        locator->Release();
+        return false;
+    }
+    CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+                      RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+    *outLoc = locator;
+    *outSvc = svc;
+    return true;
+}
+
+int ReadWmiBrightnessFromService(IWbemServices* svc) {
+    if (!svc) return -1;
+    int result = -1;
+    IEnumWbemClassObject* enumerator = nullptr;
+    BSTR lang = SysAllocString(L"WQL");
+    BSTR query = SysAllocString(L"SELECT CurrentBrightness FROM WmiMonitorBrightness");
+    if (SUCCEEDED(svc->ExecQuery(lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator)) && enumerator) {
+        IWbemClassObject* obj = nullptr;
+        ULONG ret = 0;
+        if (SUCCEEDED(enumerator->Next(1500, 1, &obj, &ret)) && ret > 0 && obj) {
+            VARIANT v{};
+            VariantInit(&v);
+            if (SUCCEEDED(obj->Get(L"CurrentBrightness", 0, &v, nullptr, nullptr))) {
+                if (v.vt == VT_UI1) result = std::clamp<int>(v.bVal, 0, 100);
+                else if (v.vt == VT_I4) result = std::clamp<int>(v.lVal, 0, 100);
+            }
+            VariantClear(&v);
+            obj->Release();
+        }
+        enumerator->Release();
+    }
+    SysFreeString(query);
+    SysFreeString(lang);
+    return result;
+}
+
+int TryReadWmiBrightnessDirect() {
+    IWbemLocator* locator = nullptr;
+    IWbemServices* svc = nullptr;
+    if (!ConnectRootWmi(&locator, &svc)) return -1;
+    int result = ReadWmiBrightnessFromService(svc);
+    svc->Release();
     locator->Release();
     return result;
 }
 
 bool TryWriteWmiBrightnessDirect(int percent) {
     IWbemLocator* locator = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_IWbemLocator, reinterpret_cast<void**>(&locator))) || !locator) {
-        return false;
-    }
+    IWbemServices* svc = nullptr;
+    if (!ConnectRootWmi(&locator, &svc)) return false;
 
     bool updated = false;
-    IWbemServices* svc = nullptr;
-    BSTR ns = SysAllocString(L"ROOT\\WMI");
-    if (SUCCEEDED(locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc)) && svc) {
-        CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
-                          RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+    IEnumWbemClassObject* enumerator = nullptr;
+    BSTR lang = SysAllocString(L"WQL");
+    BSTR query = SysAllocString(L"SELECT __PATH FROM WmiMonitorBrightnessMethods");
+    if (SUCCEEDED(svc->ExecQuery(lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator)) && enumerator) {
+        IWbemClassObject* clsObj = nullptr;
+        BSTR clsName = SysAllocString(L"WmiMonitorBrightnessMethods");
+        if (SUCCEEDED(svc->GetObject(clsName, 0, nullptr, &clsObj, nullptr)) && clsObj) {
+            IWbemClassObject* inSig = nullptr;
+            BSTR methodName = SysAllocString(L"WmiSetBrightness");
+            if (SUCCEEDED(clsObj->GetMethod(methodName, 0, &inSig, nullptr)) && inSig) {
+                IWbemClassObject* inParams = nullptr;
+                if (SUCCEEDED(inSig->SpawnInstance(0, &inParams)) && inParams) {
+                    VARIANT vTimeout{}, vBright{};
+                    VariantInit(&vTimeout);
+                    vTimeout.vt = VT_I4;
+                    vTimeout.lVal = 1;
+                    inParams->Put(L"Timeout", 0, &vTimeout, 0);
 
-        IEnumWbemClassObject* enumerator = nullptr;
-        BSTR lang = SysAllocString(L"WQL");
-        BSTR query = SysAllocString(L"SELECT __PATH FROM WmiMonitorBrightnessMethods");
-        if (SUCCEEDED(svc->ExecQuery(lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator)) && enumerator) {
-            IWbemClassObject* clsObj = nullptr;
-            BSTR clsName = SysAllocString(L"WmiMonitorBrightnessMethods");
-            if (SUCCEEDED(svc->GetObject(clsName, 0, nullptr, &clsObj, nullptr)) && clsObj) {
-                IWbemClassObject* inSig = nullptr;
-                BSTR methodName = SysAllocString(L"WmiSetBrightness");
-                if (SUCCEEDED(clsObj->GetMethod(methodName, 0, &inSig, nullptr)) && inSig) {
-                    IWbemClassObject* inParams = nullptr;
-                    if (SUCCEEDED(inSig->SpawnInstance(0, &inParams)) && inParams) {
-                        VARIANT vTimeout{}, vBright{};
-                        VariantInit(&vTimeout);
-                        vTimeout.vt = VT_I4;
-                        vTimeout.lVal = 1;
-                        inParams->Put(L"Timeout", 0, &vTimeout, 0);
+                    VariantInit(&vBright);
+                    vBright.vt = VT_UI1;
+                    vBright.bVal = static_cast<BYTE>(std::clamp(percent, 0, 100));
+                    inParams->Put(L"Brightness", 0, &vBright, 0);
 
-                        VariantInit(&vBright);
-                        vBright.vt = VT_UI1;
-                        vBright.bVal = static_cast<BYTE>(std::clamp(percent, 0, 100));
-                        inParams->Put(L"Brightness", 0, &vBright, 0);
-
-                        IWbemClassObject* inst = nullptr;
-                        ULONG ret = 0;
-                        while (SUCCEEDED(enumerator->Next(1000, 1, &inst, &ret)) && ret > 0 && inst) {
-                            VARIANT pathVar{};
-                            VariantInit(&pathVar);
-                            if (SUCCEEDED(inst->Get(L"__PATH", 0, &pathVar, nullptr, nullptr)) &&
-                                pathVar.vt == VT_BSTR && pathVar.bstrVal) {
-                                if (SUCCEEDED(svc->ExecMethod(pathVar.bstrVal, methodName, 0, nullptr, inParams, nullptr, nullptr))) {
-                                    updated = true;
-                                }
+                    IWbemClassObject* inst = nullptr;
+                    ULONG ret = 0;
+                    while (SUCCEEDED(enumerator->Next(1000, 1, &inst, &ret)) && ret > 0 && inst) {
+                        VARIANT pathVar{};
+                        VariantInit(&pathVar);
+                        if (SUCCEEDED(inst->Get(L"__PATH", 0, &pathVar, nullptr, nullptr)) &&
+                            pathVar.vt == VT_BSTR && pathVar.bstrVal) {
+                            if (SUCCEEDED(svc->ExecMethod(pathVar.bstrVal, methodName, 0, nullptr, inParams, nullptr, nullptr))) {
+                                updated = true;
                             }
-                            VariantClear(&pathVar);
-                            inst->Release();
                         }
-                        inParams->Release();
+                        VariantClear(&pathVar);
+                        inst->Release();
                     }
-                    inSig->Release();
+                    inParams->Release();
                 }
-                SysFreeString(methodName);
-                clsObj->Release();
+                inSig->Release();
             }
-            SysFreeString(clsName);
-            enumerator->Release();
+            SysFreeString(methodName);
+            clsObj->Release();
         }
-        SysFreeString(query);
-        SysFreeString(lang);
-        svc->Release();
+        SysFreeString(clsName);
+        enumerator->Release();
     }
-    SysFreeString(ns);
+    SysFreeString(query);
+    SysFreeString(lang);
+    svc->Release();
     locator->Release();
     return updated;
 }
 
-int TryReadDdcBrightnessDirect(std::mutex& ddcMutex) {
-    std::lock_guard lk(ddcMutex);
-    HMONITOR hMon = MonitorFromPoint(POINT{ 1, 1 }, MONITOR_DEFAULTTOPRIMARY);
-    DWORD count = 0;
-    if (!hMon || !GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, &count) || count == 0) {
-        return -1;
-    }
-    std::vector<PHYSICAL_MONITOR> mons(count);
-    if (!GetPhysicalMonitorsFromHMONITOR(hMon, count, mons.data())) {
-        return -1;
-    }
-    int outPct = -1;
-    for (const auto& m : mons) {
-        DWORD minV = 0, curV = 0, maxV = 0;
-        if (GetMonitorBrightness(m.hPhysicalMonitor, &minV, &curV, &maxV) && maxV > minV) {
-            double pct = static_cast<double>(curV - minV) * 100.0 / static_cast<double>(maxV - minV);
-            outPct = std::clamp(static_cast<int>(std::llround(pct)), 0, 100);
-            break;
-        }
-    }
-    DestroyPhysicalMonitors(count, mons.data());
-    return outPct;
-}
-
-bool TryWriteDdcBrightnessDirect(std::mutex& ddcMutex, int percent) {
+template <typename Fn>
+bool ForEachPrimaryPhysicalMonitor(std::mutex& ddcMutex, Fn&& fn) {
     std::lock_guard lk(ddcMutex);
     HMONITOR hMon = MonitorFromPoint(POINT{ 1, 1 }, MONITOR_DEFAULTTOPRIMARY);
     DWORD count = 0;
@@ -235,26 +219,49 @@ bool TryWriteDdcBrightnessDirect(std::mutex& ddcMutex, int percent) {
     if (!GetPhysicalMonitorsFromHMONITOR(hMon, count, mons.data())) {
         return false;
     }
-    bool ok = false;
-    for (const auto& m : mons) {
-        DWORD minV = 0, curV = 0, maxV = 0;
-        if (GetMonitorBrightness(m.hPhysicalMonitor, &minV, &curV, &maxV) && maxV > minV) {
-            DWORD raw = minV + static_cast<DWORD>(std::llround((std::clamp(percent, 0, 100) / 100.0) * (maxV - minV)));
-            if (SetMonitorBrightness(m.hPhysicalMonitor, raw)) {
-                ok = true;
-            }
-        }
-    }
+    bool ok = fn(mons);
     DestroyPhysicalMonitors(count, mons.data());
     return ok;
 }
 
+int TryReadDdcBrightnessDirect(std::mutex& ddcMutex) {
+    int outPct = -1;
+    ForEachPrimaryPhysicalMonitor(ddcMutex, [&](const std::vector<PHYSICAL_MONITOR>& mons) {
+        for (const auto& m : mons) {
+            DWORD minV = 0, curV = 0, maxV = 0;
+            if (GetMonitorBrightness(m.hPhysicalMonitor, &minV, &curV, &maxV) && maxV > minV) {
+                double pct = static_cast<double>(curV - minV) * 100.0 / static_cast<double>(maxV - minV);
+                outPct = std::clamp(static_cast<int>(std::llround(pct)), 0, 100);
+                return true;
+            }
+        }
+        return false;
+    });
+    return outPct;
+}
+
+bool TryWriteDdcBrightnessDirect(std::mutex& ddcMutex, int percent) {
+    return ForEachPrimaryPhysicalMonitor(ddcMutex, [&](const std::vector<PHYSICAL_MONITOR>& mons) {
+        bool ok = false;
+        for (const auto& m : mons) {
+            DWORD minV = 0, curV = 0, maxV = 0;
+            if (GetMonitorBrightness(m.hPhysicalMonitor, &minV, &curV, &maxV) && maxV > minV) {
+                DWORD raw = minV + static_cast<DWORD>(std::llround((std::clamp(percent, 0, 100) / 100.0) * (maxV - minV)));
+                if (SetMonitorBrightness(m.hPhysicalMonitor, raw)) {
+                    ok = true;
+                }
+            }
+        }
+        return ok;
+    });
+}
+
 } // namespace
 
-struct SystemOsdService::Impl {
+struct SystemOsdService::Impl : std::enable_shared_from_this<Impl> {
     class DeviceNotifyClient final : public IMMNotificationClient {
     public:
-        explicit DeviceNotifyClient(Impl* owner) : _owner(owner) {}
+        explicit DeviceNotifyClient(std::weak_ptr<Impl> owner) : _owner(std::move(owner)) {}
         ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(++_refs); }
         ULONG STDMETHODCALLTYPE Release() override {
             LONG r = --_refs;
@@ -276,21 +283,22 @@ struct SystemOsdService::Impl {
         HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
         HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
         HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
-            if (_owner && flow == eRender && role == eMultimedia && !_owner->disposed.load()) {
-                if (_owner->notifyHwnd) {
-                    PostMessageW(_owner->notifyHwnd, kInternalWmAudioDeviceReset, 0, 0);
+            auto owner = _owner.lock();
+            if (owner && flow == eRender && role == eMultimedia && !owner->disposed.load()) {
+                if (owner->notifyHwnd) {
+                    PostMessageW(owner->notifyHwnd, kInternalWmAudioDeviceReset, 0, 0);
                 }
             }
             return S_OK;
         }
     private:
         std::atomic<LONG> _refs{1};
-        Impl* _owner;
+        std::weak_ptr<Impl> _owner;
     };
 
     class VolumeCallback final : public IAudioEndpointVolumeCallback {
     public:
-        explicit VolumeCallback(Impl* owner) : _owner(owner) {}
+        explicit VolumeCallback(std::weak_ptr<Impl> owner) : _owner(std::move(owner)) {}
         ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(++_refs); }
         ULONG STDMETHODCALLTYPE Release() override {
             LONG r = --_refs;
@@ -308,32 +316,25 @@ struct SystemOsdService::Impl {
             return E_NOINTERFACE;
         }
         HRESULT STDMETHODCALLTYPE OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA pNotify) override {
-            if (!_owner || !pNotify || _owner->disposed.load() || !_owner->enableSystemOsd.load()) return S_OK;
+            auto owner = _owner.lock();
+            if (!owner || !pNotify || owner->disposed.load() || !owner->enableSystemOsd.load()) return S_OK;
             if (IsEqualGUID(pNotify->guidEventContext, kPillNotchAudioContextGuid) &&
-                (GetTickCount64() - _owner->lastSelfVolumeTicks.load()) < 400ULL) {
+                (GetTickCount64() - owner->lastSelfVolumeTicks.load()) < 400ULL) {
                 return S_OK;
             }
             int pct = std::clamp(static_cast<int>(std::llround(pNotify->fMasterVolume * 100.0f)), 0, 100);
             bool muted = pNotify->bMuted != FALSE;
-            _owner->EmitOsd({
-                SystemOsdKind::Volume,
-                muted ? "Volume (Mute)" : "Volume",
-                muted ? "Muted" : (std::to_string(pct) + "%"),
-                pct,
-                muted,
-                !muted && pct > 0,
-                true
-            });
+            owner->EmitVolumeOsd(pct, muted);
             return S_OK;
         }
     private:
         std::atomic<LONG> _refs{1};
-        Impl* _owner;
+        std::weak_ptr<Impl> _owner;
     };
 
     class WmiBrightnessSink final : public IWbemObjectSink {
     public:
-        explicit WmiBrightnessSink(Impl* owner) : _owner(owner) {}
+        explicit WmiBrightnessSink(std::weak_ptr<Impl> owner) : _owner(std::move(owner)) {}
         ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(++_refs); }
         ULONG STDMETHODCALLTYPE Release() override {
             LONG r = --_refs;
@@ -351,7 +352,8 @@ struct SystemOsdService::Impl {
             return E_NOINTERFACE;
         }
         HRESULT STDMETHODCALLTYPE Indicate(LONG lObjectCount, IWbemClassObject** apObjArray) override {
-            if (!_owner || _owner->disposed.load() || !_owner->enableSystemOsd.load()) return WBEM_S_NO_ERROR;
+            auto owner = _owner.lock();
+            if (!owner || owner->disposed.load() || !owner->enableSystemOsd.load()) return WBEM_S_NO_ERROR;
             for (LONG i = 0; i < lObjectCount; ++i) {
                 if (!apObjArray[i]) continue;
                 VARIANT v{};
@@ -361,16 +363,8 @@ struct SystemOsdService::Impl {
                     if (v.vt == VT_UI1) pct = std::clamp<int>(v.bVal, 0, 100);
                     else if (v.vt == VT_I4) pct = std::clamp<int>(v.lVal, 0, 100);
                     if (pct >= 0) {
-                        _owner->lastBrightnessPercent.store(pct);
-                        _owner->EmitOsd({
-                            SystemOsdKind::Brightness,
-                            "Brightness",
-                            std::to_string(pct) + "%",
-                            pct,
-                            false,
-                            pct > 0,
-                            true
-                        });
+                        owner->lastBrightnessPercent.store(pct);
+                        owner->EmitBrightnessOsd(pct);
                     }
                 }
                 VariantClear(&v);
@@ -382,7 +376,7 @@ struct SystemOsdService::Impl {
         }
     private:
         std::atomic<LONG> _refs{1};
-        Impl* _owner;
+        std::weak_ptr<Impl> _owner;
     };
 
     HWND notifyHwnd = nullptr;
@@ -395,6 +389,7 @@ struct SystemOsdService::Impl {
     std::atomic<bool> showKeyLockOsd{true};
     std::atomic<bool> showPowerOsd{true};
 
+    std::atomic<bool> backendsStarted{false};
     std::atomic<bool> isVolumeAvailable{false};
     std::atomic<bool> isWmiBrightnessAvailable{false};
     std::atomic<bool> isDdcBrightnessAvailable{false};
@@ -413,6 +408,9 @@ struct SystemOsdService::Impl {
     std::mutex brightMutex;
     std::condition_variable brightCv;
     int pendingBrightTarget = -1;
+    bool pendingBrightRead = false;
+    bool pendingAdjustRead = false;
+    int pendingAdjustDelta = 0;
     std::thread brightWorker;
 
     std::thread wmiWatchThread;
@@ -421,13 +419,13 @@ struct SystemOsdService::Impl {
     HHOOK keyboardHook = nullptr;
     HWINEVENTHOOK winEventHook = nullptr;
 
-    static inline Impl* s_instance = nullptr;
+    static inline std::weak_ptr<Impl> s_instance;
     static constexpr UINT_PTR kTimerLockRead = 0x5101;
     int pendingLockVk = 0;
 
     static VOID CALLBACK LockKeyTimerProc(HWND hwnd, UINT, UINT_PTR id, DWORD) {
         KillTimer(hwnd, id);
-        Impl* self = s_instance;
+        auto self = s_instance.lock();
         if (!self || self->disposed.load() || !self->enableSystemOsd.load() || !self->showKeyLockOsd.load()) return;
         int vk = self->pendingLockVk;
         if (!vk) return;
@@ -445,7 +443,7 @@ struct SystemOsdService::Impl {
     }
 
     static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
-        Impl* self = s_instance;
+        auto self = s_instance.lock();
         if (nCode >= 0 && self && !self->disposed.load() && self->enableSystemOsd.load()) {
             bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
             bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
@@ -471,7 +469,7 @@ struct SystemOsdService::Impl {
     }
 
     static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG, DWORD, DWORD) {
-        Impl* self = s_instance;
+        auto self = s_instance.lock();
         if (!self || self->disposed.load() || !self->enableSystemOsd.load() || !hwnd || idObject != 0) return;
         if (!IsNativeHardwareOsdWindow(hwnd)) return;
 
@@ -491,6 +489,30 @@ struct SystemOsdService::Impl {
         }
     }
 
+    void EmitVolumeOsd(int pct, bool muted) {
+        EmitOsd({
+            SystemOsdKind::Volume,
+            muted ? "Volume (Mute)" : "Volume",
+            muted ? "Muted" : (std::to_string(pct) + "%"),
+            pct,
+            muted,
+            !muted && pct > 0,
+            true
+        });
+    }
+
+    void EmitBrightnessOsd(int pct) {
+        EmitOsd({
+            SystemOsdKind::Brightness,
+            "Brightness",
+            std::to_string(pct) + "%",
+            pct,
+            false,
+            pct > 0,
+            true
+        });
+    }
+
     void InitializeCoreAudio() {
         std::lock_guard lk(audioMutex);
         ReleaseAudioEndpointLocked();
@@ -501,7 +523,7 @@ struct SystemOsdService::Impl {
                 devEnum = nullptr;
             }
             if (devEnum && !devNotify) {
-                devNotify = new DeviceNotifyClient(this);
+                devNotify = new DeviceNotifyClient(weak_from_this());
                 devEnum->RegisterEndpointNotificationCallback(devNotify);
             }
         }
@@ -510,7 +532,7 @@ struct SystemOsdService::Impl {
             if (SUCCEEDED(devEnum->GetDefaultAudioEndpoint(eRender, eMultimedia, &activeDevice)) && activeDevice) {
                 if (SUCCEEDED(activeDevice->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL,
                                                      nullptr, reinterpret_cast<void**>(&endpointVol))) && endpointVol) {
-                    volCb = new VolumeCallback(this);
+                    volCb = new VolumeCallback(weak_from_this());
                     endpointVol->RegisterControlChangeNotify(volCb);
                     isVolumeAvailable.store(true);
                 }
@@ -537,41 +559,115 @@ struct SystemOsdService::Impl {
         }
     }
 
+    void EnsureActiveBackendsStarted() {
+        if (disposed.load() || !enableSystemOsd.load() || backendsStarted.exchange(true)) return;
+        InitializeCoreAudio();
+        if (!stopEvent) {
+            stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        }
+        std::weak_ptr<Impl> weakSelf = shared_from_this();
+        wmiWatchThread = std::thread([weakSelf]() {
+            if (auto self = weakSelf.lock()) {
+                self->WmiWatcherLoop();
+            }
+        });
+    }
+
+    void EnsureBrightWorkerStartedLocked() {
+        if (disposed.load() || brightWorker.joinable()) return;
+        std::weak_ptr<Impl> weakSelf = shared_from_this();
+        brightWorker = std::thread([weakSelf]() {
+            if (auto self = weakSelf.lock()) {
+                self->BrightnessWorkerLoop();
+            }
+        });
+    }
+
     void SyncHooks() {
-        if (enableSystemOsd.load() && !disposed.load()) {
+        bool masterOn = enableSystemOsd.load() && !disposed.load();
+        bool needKeyboardHook = masterOn && (takeOverVolumeKeys.load() || showKeyLockOsd.load());
+        bool needWinEventHook = masterOn && (suppressNativeOsd.load() || !isWmiBrightnessAvailable.load());
+
+        if (needKeyboardHook) {
             if (!keyboardHook) {
                 keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, LowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
             }
+        } else if (keyboardHook) {
+            UnhookWindowsHookEx(keyboardHook);
+            keyboardHook = nullptr;
+        }
+
+        if (needWinEventHook) {
             if (!winEventHook) {
                 winEventHook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
                                                nullptr, WinEventProc, 0, 0, WINEVENT_OUTOFCONTEXT);
             }
-        } else {
-            if (keyboardHook) {
-                UnhookWindowsHookEx(keyboardHook);
-                keyboardHook = nullptr;
-            }
-            if (winEventHook) {
-                UnhookWinEvent(winEventHook);
-                winEventHook = nullptr;
-            }
+        } else if (winEventHook) {
+            UnhookWinEvent(winEventHook);
+            winEventHook = nullptr;
         }
     }
 
-    void BrightnessWriterLoop() {
+    int ReadBrightnessSyncInternal() {
+        int wmi = TryReadWmiBrightnessDirect();
+        if (wmi >= 0) {
+            isWmiBrightnessAvailable.store(true);
+            lastBrightnessPercent.store(wmi);
+            return wmi;
+        }
+        int ddc = TryReadDdcBrightnessDirect(ddcMutex);
+        if (ddc >= 0) {
+            isDdcBrightnessAvailable.store(true);
+            lastBrightnessPercent.store(ddc);
+            return ddc;
+        }
+        return lastBrightnessPercent.load();
+    }
+
+    void BrightnessWorkerLoop() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         while (true) {
-            int target = -1;
+            int writeTarget = -1;
+            bool doRead = false;
+            bool doAdjustRead = false;
+            int adjustDelta = 0;
             {
                 std::unique_lock lk(brightMutex);
-                brightCv.wait(lk, [this]() { return disposed.load() || pendingBrightTarget >= 0; });
+                brightCv.wait(lk, [this]() {
+                    return disposed.load() || pendingBrightTarget >= 0 || pendingBrightRead || pendingAdjustRead;
+                });
                 if (disposed.load()) break;
-                target = pendingBrightTarget;
+                writeTarget = pendingBrightTarget;
                 pendingBrightTarget = -1;
+                doRead = pendingBrightRead;
+                pendingBrightRead = false;
+                doAdjustRead = pendingAdjustRead;
+                pendingAdjustRead = false;
+                adjustDelta = pendingAdjustDelta;
+                pendingAdjustDelta = 0;
             }
-            if (target >= 0) {
-                if (!TryWriteWmiBrightnessDirect(target)) {
-                    TryWriteDdcBrightnessDirect(ddcMutex, target);
+            if (doRead) {
+                int prev = lastBrightnessPercent.load();
+                int curr = ReadBrightnessSyncInternal();
+                if (curr >= 0 && curr != prev && enableSystemOsd.load()) {
+                    EmitBrightnessOsd(curr);
+                }
+            }
+            if (doAdjustRead) {
+                int basePct = ReadBrightnessSyncInternal();
+                if (basePct < 0) basePct = 50;
+                int clamped = std::clamp(basePct + adjustDelta, 0, 100);
+                lastBrightnessPercent.store(clamped);
+                if (enableSystemOsd.load()) {
+                    EmitBrightnessOsd(clamped);
+                }
+                if (writeTarget < 0) {
+                    writeTarget = clamped;
+                }
+            }
+            if (writeTarget >= 0) {
+                if (!TryWriteWmiBrightnessDirect(writeTarget)) {
+                    TryWriteDdcBrightnessDirect(ddcMutex, writeTarget);
                 }
             }
         }
@@ -580,31 +676,21 @@ struct SystemOsdService::Impl {
 
     void WmiWatcherLoop() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        int wmiVal = TryReadWmiBrightnessDirect();
-        if (wmiVal >= 0) {
-            isWmiBrightnessAvailable.store(true);
-            lastBrightnessPercent.store(wmiVal);
-        } else {
-            int ddcVal = TryReadDdcBrightnessDirect(ddcMutex);
-            if (ddcVal >= 0) {
-                isDdcBrightnessAvailable.store(true);
-                lastBrightnessPercent.store(ddcVal);
-            }
-        }
-
-        // Subscribe to WmiMonitorBrightnessEvent if supported
         IWbemLocator* locator = nullptr;
         IWbemServices* svc = nullptr;
         WmiBrightnessSink* sink = nullptr;
         bool subscribed = false;
 
-        if (SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER,
-                                       IID_IWbemLocator, reinterpret_cast<void**>(&locator))) && locator) {
-            BSTR ns = SysAllocString(L"ROOT\\WMI");
-            if (SUCCEEDED(locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc)) && svc) {
-                CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
-                                  RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
-                sink = new WmiBrightnessSink(this);
+        int wmiVal = -1;
+        if (ConnectRootWmi(&locator, &svc)) {
+            wmiVal = ReadWmiBrightnessFromService(svc);
+            if (wmiVal >= 0) {
+                isWmiBrightnessAvailable.store(true);
+                lastBrightnessPercent.store(wmiVal);
+                if (!disposed.load() && notifyHwnd) {
+                    PostMessageW(notifyHwnd, kInternalWmSyncHooks, 0, 0);
+                }
+                sink = new WmiBrightnessSink(weak_from_this());
                 BSTR lang = SysAllocString(L"WQL");
                 BSTR query = SysAllocString(L"SELECT * FROM WmiMonitorBrightnessEvent");
                 if (SUCCEEDED(svc->ExecNotificationQueryAsync(lang, query, WBEM_FLAG_SEND_STATUS, nullptr, sink))) {
@@ -613,7 +699,14 @@ struct SystemOsdService::Impl {
                 SysFreeString(query);
                 SysFreeString(lang);
             }
-            SysFreeString(ns);
+        }
+
+        if (wmiVal < 0) {
+            int ddcVal = TryReadDdcBrightnessDirect(ddcMutex);
+            if (ddcVal >= 0) {
+                isDdcBrightnessAvailable.store(true);
+                lastBrightnessPercent.store(ddcVal);
+            }
         }
 
         if (stopEvent) {
@@ -634,9 +727,15 @@ SystemOsdService::~SystemOsdService() {
     Shutdown();
 }
 
-void SystemOsdService::Initialize(HWND notifyHwnd, UINT msgOsdEvent) {
+void SystemOsdService::Initialize(HWND notifyHwnd,
+                                  UINT msgOsdEvent,
+                                  bool enableSystemOsd,
+                                  bool takeOverVolumeKeys,
+                                  bool suppressWindowsNativeOsd,
+                                  bool showKeyLockOsd,
+                                  bool showPowerOsd) {
     if (_impl) return;
-    _impl = new Impl();
+    _impl = std::make_shared<Impl>();
     _impl->notifyHwnd = notifyHwnd;
     _impl->msgOsdEvent = msgOsdEvent;
     Impl::s_instance = _impl;
@@ -646,52 +745,48 @@ void SystemOsdService::Initialize(HWND notifyHwnd, UINT msgOsdEvent) {
         _impl->lastAcLineStatus = sps.ACLineStatus;
     }
 
-    _impl->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    _impl->InitializeCoreAudio();
-    _impl->brightWorker = std::thread([this]() { _impl->BrightnessWriterLoop(); });
-    _impl->wmiWatchThread = std::thread([this]() { _impl->WmiWatcherLoop(); });
-    _impl->SyncHooks();
+    UpdateSettings(enableSystemOsd, takeOverVolumeKeys, suppressWindowsNativeOsd, showKeyLockOsd, showPowerOsd);
 }
 
 void SystemOsdService::Shutdown() {
     if (!_impl) return;
-    _impl->disposed.store(true);
-    Impl::s_instance = nullptr;
-    if (_impl->notifyHwnd) {
-        KillTimer(_impl->notifyHwnd, Impl::kTimerLockRead);
+    auto impl = _impl;
+    impl->disposed.store(true);
+    Impl::s_instance.reset();
+    if (impl->notifyHwnd) {
+        KillTimer(impl->notifyHwnd, Impl::kTimerLockRead);
     }
 
-    _impl->enableSystemOsd.store(false);
-    _impl->SyncHooks();
+    impl->enableSystemOsd.store(false);
+    impl->SyncHooks();
 
-    if (_impl->stopEvent) SetEvent(_impl->stopEvent);
-    _impl->brightCv.notify_all();
+    if (impl->stopEvent) SetEvent(impl->stopEvent);
+    impl->brightCv.notify_all();
 
-    if (_impl->brightWorker.joinable()) _impl->brightWorker.join();
-    if (_impl->wmiWatchThread.joinable()) _impl->wmiWatchThread.join();
-    if (_impl->stopEvent) {
-        CloseHandle(_impl->stopEvent);
-        _impl->stopEvent = nullptr;
+    if (impl->brightWorker.joinable()) impl->brightWorker.join();
+    if (impl->wmiWatchThread.joinable()) impl->wmiWatchThread.join();
+    if (impl->stopEvent) {
+        CloseHandle(impl->stopEvent);
+        impl->stopEvent = nullptr;
     }
 
     {
-        std::lock_guard lk(_impl->audioMutex);
-        _impl->ReleaseAudioEndpointLocked();
-        if (_impl->devEnum) {
-            if (_impl->devNotify) {
-                _impl->devEnum->UnregisterEndpointNotificationCallback(_impl->devNotify);
+        std::lock_guard lk(impl->audioMutex);
+        impl->ReleaseAudioEndpointLocked();
+        if (impl->devEnum) {
+            if (impl->devNotify) {
+                impl->devEnum->UnregisterEndpointNotificationCallback(impl->devNotify);
             }
-            _impl->devEnum->Release();
-            _impl->devEnum = nullptr;
+            impl->devEnum->Release();
+            impl->devEnum = nullptr;
         }
-        if (_impl->devNotify) {
-            _impl->devNotify->Release();
-            _impl->devNotify = nullptr;
+        if (impl->devNotify) {
+            impl->devNotify->Release();
+            impl->devNotify = nullptr;
         }
     }
 
-    delete _impl;
-    _impl = nullptr;
+    _impl.reset();
 }
 
 void SystemOsdService::UpdateSettings(bool enableSystemOsd,
@@ -705,15 +800,10 @@ void SystemOsdService::UpdateSettings(bool enableSystemOsd,
     _impl->suppressNativeOsd.store(suppressWindowsNativeOsd);
     _impl->showKeyLockOsd.store(showKeyLockOsd);
     _impl->showPowerOsd.store(showPowerOsd);
+    if (enableSystemOsd) {
+        _impl->EnsureActiveBackendsStarted();
+    }
     _impl->SyncHooks();
-}
-
-bool SystemOsdService::IsVolumeAvailable() const {
-    return _impl && _impl->isVolumeAvailable.load();
-}
-
-bool SystemOsdService::IsBrightnessAvailable() const {
-    return _impl && (_impl->isWmiBrightnessAvailable.load() || _impl->isDdcBrightnessAvailable.load());
 }
 
 void SystemOsdService::GetCurrentVolume(int& outPercent, bool& outMuted) const {
@@ -750,15 +840,7 @@ void SystemOsdService::SetVolumePercent(int percent) {
     int actualPct = 0;
     bool actualMuted = false;
     GetCurrentVolume(actualPct, actualMuted);
-    _impl->EmitOsd({
-        SystemOsdKind::Volume,
-        actualMuted ? "Volume (Mute)" : "Volume",
-        actualMuted ? "Muted" : (std::to_string(actualPct) + "%"),
-        actualPct,
-        actualMuted,
-        !actualMuted && actualPct > 0,
-        true
-    });
+    _impl->EmitVolumeOsd(actualPct, actualMuted);
 }
 
 void SystemOsdService::AdjustVolumeStep(int deltaPercent) {
@@ -787,32 +869,7 @@ void SystemOsdService::ToggleMute() {
             pct = std::clamp(static_cast<int>(std::llround(scalar * 100.0f)), 0, 100);
         }
     }
-    _impl->EmitOsd({
-        SystemOsdKind::Volume,
-        nextMute ? "Volume (Mute)" : "Volume",
-        nextMute ? "Muted" : (std::to_string(pct) + "%"),
-        pct,
-        nextMute,
-        !nextMute && pct > 0,
-        true
-    });
-}
-
-int SystemOsdService::ReadCurrentBrightnessPercent() {
-    if (!_impl) return -1;
-    int wmi = TryReadWmiBrightnessDirect();
-    if (wmi >= 0) {
-        _impl->isWmiBrightnessAvailable.store(true);
-        _impl->lastBrightnessPercent.store(wmi);
-        return wmi;
-    }
-    int ddc = TryReadDdcBrightnessDirect(_impl->ddcMutex);
-    if (ddc >= 0) {
-        _impl->isDdcBrightnessAvailable.store(true);
-        _impl->lastBrightnessPercent.store(ddc);
-        return ddc;
-    }
-    return _impl->lastBrightnessPercent.load();
+    _impl->EmitVolumeOsd(pct, nextMute);
 }
 
 void SystemOsdService::SetBrightnessPercent(int percent) {
@@ -821,27 +878,28 @@ void SystemOsdService::SetBrightnessPercent(int percent) {
     _impl->lastBrightnessPercent.store(clamped);
     {
         std::lock_guard lk(_impl->brightMutex);
+        _impl->EnsureBrightWorkerStartedLocked();
         _impl->pendingBrightTarget = clamped;
+        _impl->pendingAdjustRead = false;
     }
     _impl->brightCv.notify_one();
-
-    _impl->EmitOsd({
-        SystemOsdKind::Brightness,
-        "Brightness",
-        std::to_string(clamped) + "%",
-        clamped,
-        false,
-        clamped > 0,
-        true
-    });
+    _impl->EmitBrightnessOsd(clamped);
 }
 
 void SystemOsdService::AdjustBrightnessStep(int deltaPercent) {
     if (!_impl) return;
     int basePct = _impl->lastBrightnessPercent.load();
-    if (basePct < 0) basePct = ReadCurrentBrightnessPercent();
-    if (basePct < 0) basePct = 50;
-    SetBrightnessPercent(std::clamp(basePct + deltaPercent, 0, 100));
+    if (basePct >= 0) {
+        SetBrightnessPercent(std::clamp(basePct + deltaPercent, 0, 100));
+        return;
+    }
+    {
+        std::lock_guard lk(_impl->brightMutex);
+        _impl->EnsureBrightWorkerStartedLocked();
+        _impl->pendingAdjustRead = true;
+        _impl->pendingAdjustDelta += deltaPercent;
+    }
+    _impl->brightCv.notify_one();
 }
 
 bool SystemOsdService::HandleInternalMessage(UINT msg, WPARAM wParam, LPARAM) {
@@ -862,23 +920,22 @@ bool SystemOsdService::HandleInternalMessage(UINT msg, WPARAM wParam, LPARAM) {
         return true;
     }
     if (msg == kInternalWmBrightnessFallback) {
-        int prev = _impl->lastBrightnessPercent.load();
-        int curr = ReadCurrentBrightnessPercent();
-        if (curr >= 0 && curr != prev) {
-            _impl->EmitOsd({
-                SystemOsdKind::Brightness,
-                "Brightness",
-                std::to_string(curr) + "%",
-                curr,
-                false,
-                curr > 0,
-                true
-            });
+        {
+            std::lock_guard lk(_impl->brightMutex);
+            _impl->EnsureBrightWorkerStartedLocked();
+            _impl->pendingBrightRead = true;
         }
+        _impl->brightCv.notify_one();
         return true;
     }
     if (msg == kInternalWmAudioDeviceReset) {
-        _impl->InitializeCoreAudio();
+        if (_impl->enableSystemOsd.load()) {
+            _impl->InitializeCoreAudio();
+        }
+        return true;
+    }
+    if (msg == kInternalWmSyncHooks) {
+        _impl->SyncHooks();
         return true;
     }
     return false;

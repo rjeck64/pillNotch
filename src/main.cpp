@@ -31,9 +31,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     }
 
     pn::NotchSettings settings = pn::NotchSettings::Load();
-    if (!memProbe) {
-        settings.Save();
-    }
 
     pn::NotchWindow notch(settings);
     if (!notch.Create(hInstance)) {

@@ -28,7 +28,6 @@ struct NotesData {
     std::string activeFilePath;
     bool wordWrap = true;
     double fontSize = 10.5;
-    std::string updatedAt;
 };
 
 class NotesService {

@@ -1,10 +1,10 @@
 #include "services/NotificationListenerService.hpp"
 #include "config/NotchSettings.hpp"
 #include "core/JsonLite.hpp"
+#include "core/StringUtil.hpp"
 
 #include <shlobj.h>
 #include <winrt/Windows.ApplicationModel.h>
-#include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.UI.Notifications.Management.h>
@@ -13,8 +13,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
-#include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <thread>
 #include <unordered_set>
 
@@ -39,21 +39,8 @@ namespace {
 constexpr int kSqliteOpenReadOnly = 0x00000001;
 constexpr int kSqliteOk = 0;
 constexpr int kSqliteRow = 100;
-
-std::string TrimStr(const std::string& s) {
-    size_t a = 0;
-    while (a < s.size() && static_cast<unsigned char>(s[a]) <= ' ') ++a;
-    size_t b = s.size();
-    while (b > a && static_cast<unsigned char>(s[b - 1]) <= ' ') --b;
-    return s.substr(a, b - a);
-}
-
-std::string LowerAscii(std::string s) {
-    for (char& c : s) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    return s;
-}
+constexpr size_t kMaxDismissedHistory = 150;
+constexpr size_t kMaxKnownIds = 256;
 
 std::string DecodeXmlEntities(std::string s) {
     auto replaceAll = [&](const char* from, const char* to) {
@@ -73,7 +60,7 @@ std::string DecodeXmlEntities(std::string s) {
     replaceAll("&#39;", "'");
     replaceAll("&#10;", " ");
     replaceAll("&#13;", "");
-    return TrimStr(s);
+    return TrimAscii(s);
 }
 
 void ExtractToastTextsFromXml(const std::string& xml, std::string& outTitle, std::string& outBody) {
@@ -109,7 +96,7 @@ void ExtractToastTextsFromXml(const std::string& xml, std::string& outTitle, std
 }
 
 std::string MapFriendlyAppName(const std::string& rawId) {
-    std::string low = LowerAscii(rawId);
+    std::string low = ToLowerAscii(rawId);
     if (low.find("whatsapp") != std::string::npos) return "WhatsApp";
     if (low.find("discord") != std::string::npos) return "Discord";
     if (low.find("spotify") != std::string::npos) return "Spotify";
@@ -123,13 +110,13 @@ std::string MapFriendlyAppName(const std::string& rawId) {
     if (low.find("slack") != std::string::npos) return "Slack";
     if (low.find("vscode") != std::string::npos || low.find("visualstudiocode") != std::string::npos) return "VS Code";
     if (low.find("windowsstore") != std::string::npos) return "Microsoft Store";
-    if (low.find("secHealthUI") != std::string::npos || low.find("sechealthui") != std::string::npos) return "Windows Security";
+    if (low.find("sechealthui") != std::string::npos) return "Windows Security";
 
     std::string work = rawId;
     size_t bang = work.rfind('!');
     if (bang != std::string::npos && bang + 1 < work.size()) {
         std::string after = work.substr(bang + 1);
-        if (LowerAscii(after) != "app" && LowerAscii(after) != "main") {
+        if (!EqualsIgnoreCaseAscii(after, "app") && !EqualsIgnoreCaseAscii(after, "main")) {
             work = after;
         } else {
             work = work.substr(0, bang);
@@ -141,14 +128,14 @@ std::string MapFriendlyAppName(const std::string& rawId) {
     if (underscore != std::string::npos) work = work.substr(0, underscore);
     size_t dot = work.rfind('.');
     if (dot != std::string::npos && work.size() - dot <= 5) {
-        std::string ext = LowerAscii(work.substr(dot));
+        std::string ext = ToLowerAscii(work.substr(dot));
         if (ext == ".exe" || ext == ".app") work = work.substr(0, dot);
     }
     size_t lastDot = work.rfind('.');
     if (lastDot != std::string::npos && lastDot + 1 < work.size()) {
         work = work.substr(lastDot + 1);
     }
-    work = TrimStr(work);
+    work = TrimAscii(work);
     if (!work.empty() && work[0] >= 'a' && work[0] <= 'z') {
         work[0] = static_cast<char>(work[0] - 'a' + 'A');
     }
@@ -187,11 +174,9 @@ std::wstring GetWpnFolderPath() {
 }
 
 bool ShouldIgnoreItem(const NotificationItem& item) {
-    std::string app = LowerAscii(item.appName + " " + item.appId);
+    std::string app = ToLowerAscii(item.appName + " " + item.appId);
     if (app.find("pillnotch") != std::string::npos) return true;
-    std::string t = LowerAscii(TrimStr(item.title));
-    if (t.empty() && TrimStr(item.body).empty()) return true;
-    return false;
+    return TrimAscii(item.title).empty() && TrimAscii(item.body).empty();
 }
 
 } // namespace
@@ -205,12 +190,12 @@ struct NotificationListenerService::Impl {
     std::vector<NotificationItem> items;
     std::unordered_set<std::string> knownIds;
     std::unordered_set<std::string> dismissedIds;
+    std::deque<std::string> dismissedOrder;
     bool initialSeedDone = false;
 
     std::atomic<bool> enabled{true};
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> winrtAllowed{false};
-    std::string statusText = "Memantau notifikasi Windows...";
 
     winrt::Windows::UI::Notifications::Management::UserNotificationListener listener{nullptr};
     winrt::event_token changedToken{};
@@ -221,10 +206,22 @@ struct NotificationListenerService::Impl {
     int64_t lastDbWriteTicks = 0;
 
     HANDLE stopEvent = nullptr;
+    HANDLE wakeEvent = nullptr;
     std::thread watcherThread;
 
     static std::wstring DismissedFilePath() {
         return NotchSettings::SettingsDirectory() + L"\\dismissed_notifications.json";
+    }
+
+    void RecordDismissedIdLocked(const std::string& id) {
+        if (id.empty()) return;
+        if (dismissedIds.insert(id).second) {
+            dismissedOrder.push_back(id);
+            while (dismissedOrder.size() > kMaxDismissedHistory) {
+                dismissedIds.erase(dismissedOrder.front());
+                dismissedOrder.pop_front();
+            }
+        }
     }
 
     void LoadDismissedIdsLocked() {
@@ -232,24 +229,26 @@ struct NotificationListenerService::Impl {
         if (!ReadFileUtf8(DismissedFilePath(), raw)) return;
         JsonValue arr;
         if (ParseJson(raw, arr) && arr.IsArray()) {
-            for (const auto& v : arr.arrVal) {
-                if (v.IsString() && !v.strVal.empty()) dismissedIds.insert(v.strVal);
+            for (const auto& v : arr.AsArray()) {
+                if (v.IsString() && !v.AsString().empty()) {
+                    RecordDismissedIdLocked(v.AsString());
+                }
             }
         }
     }
 
     void SaveDismissedIdsLocked() {
-        CreateDirectoryW(NotchSettings::SettingsDirectory().c_str(), nullptr);
+        NotchSettings::EnsureSettingsDirectory();
         JsonValue arr = JsonValue::MakeArray();
-        int cap = 0;
-        for (const auto& id : dismissedIds) {
-            arr.arrVal.push_back(JsonValue::MakeString(id));
-            if (++cap >= 150) break;
+        arr.AsArray().reserve(dismissedOrder.size());
+        for (const auto& id : dismissedOrder) {
+            arr.Push(JsonValue::MakeString(id));
         }
         WriteFileUtf8(DismissedFilePath(), DumpJson(arr, 0));
     }
 
-    void InitializeAsync() {
+    void InitializeAsync(bool initialEnabled) {
+        enabled.store(initialEnabled);
         {
             std::lock_guard lk(mutex);
             LoadDismissedIdsLocked();
@@ -259,97 +258,128 @@ struct NotificationListenerService::Impl {
             wpnDbPath = wpnDir + L"\\wpndatabase.db";
         }
         stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        wakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         watcherThread = std::thread([this]() { WorkerProc(); });
     }
 
     void Shutdown() {
         stopRequested.store(true);
         if (stopEvent) SetEvent(stopEvent);
-
-        if (hasListener && listener) {
-            try {
-                listener.NotificationChanged(changedToken);
-            } catch (...) {}
-            hasListener = false;
-        }
-        listener = nullptr;
+        if (wakeEvent) SetEvent(wakeEvent);
 
         if (watcherThread.joinable()) {
             watcherThread.join();
         }
+
+        winrt::Windows::UI::Notifications::Management::UserNotificationListener localListener{nullptr};
+        winrt::event_token tok{};
+        bool hadListener = false;
+        {
+            std::lock_guard lk(mutex);
+            localListener = std::move(listener);
+            listener = nullptr;
+            tok = changedToken;
+            hadListener = hasListener;
+            hasListener = false;
+        }
+        if (hadListener && localListener) {
+            try { localListener.NotificationChanged(tok); } catch (...) {}
+        }
+
         if (stopEvent) {
             CloseHandle(stopEvent);
             stopEvent = nullptr;
         }
+        if (wakeEvent) {
+            CloseHandle(wakeEvent);
+            wakeEvent = nullptr;
+        }
     }
 
-    void WorkerProc() {
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    void EnsureBackendInitialized() {
+        bool alreadyTried = false;
+        {
+            std::lock_guard lk(mutex);
+            alreadyTried = hasListener || winrtAllowed.load();
+        }
+        if (alreadyTried) return;
 
-        // Try WinRT UserNotificationListener first
         try {
             auto l = winrt::Windows::UI::Notifications::Management::UserNotificationListener::Current();
             if (l) {
                 auto status = l.RequestAccessAsync().get();
                 if (status == winrt::Windows::UI::Notifications::Management::UserNotificationListenerAccessStatus::Allowed) {
-                    listener = l;
-                    winrtAllowed.store(true);
-                    changedToken = listener.NotificationChanged([this](auto&&, auto&&) {
+                    auto tok = l.NotificationChanged([this](auto&&, auto&&) {
                         if (enabled.load() && !stopRequested.load()) {
                             RefreshFromWinRt(true);
                         }
                     });
-                    hasListener = true;
                     {
                         std::lock_guard lk(mutex);
-                        statusText = "Aktif (WinRT Listener)";
+                        listener = l;
+                        changedToken = tok;
+                        hasListener = true;
+                        winrtAllowed.store(true);
                     }
                     RefreshFromWinRt(false);
+                    return;
                 }
             }
         } catch (...) {
             winrtAllowed.store(false);
         }
 
-        if (!winrtAllowed.load()) {
-            {
-                std::lock_guard lk(mutex);
-                statusText = "Aktif (Windows Notification DB)";
-            }
-            RefreshFromDatabase(false);
-        }
+        RefreshFromDatabase(false);
+    }
 
-        // Watch wpndatabase.db changes without polling spam
+    void WorkerProc() {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+
+        bool initialized = false;
         HANDLE dirChange = INVALID_HANDLE_VALUE;
-        if (!wpnDir.empty()) {
-            dirChange = FindFirstChangeNotificationW(
-                wpnDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
-        }
 
         while (!stopRequested.load()) {
+            if (!enabled.load()) {
+                if (dirChange != INVALID_HANDLE_VALUE) {
+                    FindCloseChangeNotification(dirChange);
+                    dirChange = INVALID_HANDLE_VALUE;
+                }
+                HANDLE waitHandles[2] = { stopEvent, wakeEvent };
+                DWORD res = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+                if (res == WAIT_OBJECT_0 || stopRequested.load()) break;
+                continue;
+            }
+
+            if (!initialized) {
+                EnsureBackendInitialized();
+                initialized = true;
+            }
+
+            if (!winrtAllowed.load() && dirChange == INVALID_HANDLE_VALUE && !wpnDir.empty()) {
+                dirChange = FindFirstChangeNotificationW(
+                    wpnDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
+            }
+
             DWORD waitRes = WAIT_TIMEOUT;
-            if (dirChange != INVALID_HANDLE_VALUE) {
-                HANDLE handles[2] = { stopEvent, dirChange };
-                waitRes = WaitForMultipleObjects(2, handles, FALSE, 2500);
+            if (!winrtAllowed.load() && dirChange != INVALID_HANDLE_VALUE) {
+                HANDLE handles[3] = { stopEvent, wakeEvent, dirChange };
+                waitRes = WaitForMultipleObjects(3, handles, FALSE, 5000);
                 if (waitRes == WAIT_OBJECT_0) break;
-                if (waitRes == WAIT_OBJECT_0 + 1) {
+                if (waitRes == WAIT_OBJECT_0 + 2) {
                     FindNextChangeNotification(dirChange);
                     Sleep(180);
                 }
             } else {
-                waitRes = WaitForSingleObject(stopEvent, 2500);
+                // WinRT push events notify on arrival; 15s lightweight sync handles external dismissals
+                HANDLE handles[2] = { stopEvent, wakeEvent };
+                waitRes = WaitForMultipleObjects(2, handles, FALSE, 15000);
                 if (waitRes == WAIT_OBJECT_0) break;
             }
 
             if (stopRequested.load() || !enabled.load()) continue;
 
             if (winrtAllowed.load()) {
-                // Periodic lightweight sync for dismissals outside app
-                if (waitRes == WAIT_TIMEOUT) {
-                    RefreshFromWinRt(false);
-                } else {
-                    RefreshFromWinRt(true);
-                }
+                RefreshFromWinRt(false);
             } else {
                 WIN32_FILE_ATTRIBUTE_DATA fad{};
                 if (!wpnDbPath.empty() && GetFileAttributesExW(wpnDbPath.c_str(), GetFileExInfoStandard, &fad)) {
@@ -357,7 +387,7 @@ struct NotificationListenerService::Impl {
                                     fad.ftLastWriteTime.dwLowDateTime;
                     if (ticks != lastDbWriteTicks) {
                         lastDbWriteTicks = ticks;
-                        RefreshFromDatabase(initialSeedDone);
+                        RefreshFromDatabase(initialSeedDone && waitRes != (WAIT_OBJECT_0 + 1));
                     }
                 }
             }
@@ -370,13 +400,13 @@ struct NotificationListenerService::Impl {
     }
 
     void ApplyScannedList(std::vector<NotificationItem> scanned, bool allowPopup) {
-        std::vector<NotificationItem> newlyArrived;
+        NotificationItem firstNew{};
+        bool hasNewPopup = false;
         bool listChanged = false;
 
         {
             std::lock_guard lk(mutex);
 
-            // Preserve read flags
             std::unordered_set<std::string> prevReadIds;
             for (const auto& existing : items) {
                 if (existing.isRead) prevReadIds.insert(existing.id);
@@ -388,12 +418,17 @@ struct NotificationListenerService::Impl {
             for (auto& s : scanned) {
                 if (dismissedIds.contains(s.id) || ShouldIgnoreItem(s)) continue;
                 if (prevReadIds.contains(s.id)) s.isRead = true;
-                if (initialSeedDone && allowPopup && knownIds.insert(s.id).second) {
-                    newlyArrived.push_back(s);
-                } else {
-                    knownIds.insert(s.id);
+                bool inserted = knownIds.insert(s.id).second;
+                if (initialSeedDone && allowPopup && inserted && !hasNewPopup) {
+                    firstNew = s;
+                    hasNewPopup = true;
                 }
                 next.push_back(std::move(s));
+            }
+
+            if (knownIds.size() > kMaxKnownIds) {
+                knownIds.clear();
+                for (const auto& n : next) knownIds.insert(n.id);
             }
 
             if (next.size() != items.size()) {
@@ -417,8 +452,8 @@ struct NotificationListenerService::Impl {
         if (listChanged && notifyHwnd && msgListChanged && !stopRequested.load()) {
             PostMessageW(notifyHwnd, msgListChanged, 0, 0);
         }
-        if (!newlyArrived.empty() && notifyHwnd && msgPopup && !stopRequested.load() && enabled.load()) {
-            auto* heapCopy = new NotificationItem(newlyArrived.front());
+        if (hasNewPopup && notifyHwnd && msgPopup && !stopRequested.load() && enabled.load()) {
+            auto* heapCopy = new NotificationItem(std::move(firstNew));
             if (!PostMessageW(notifyHwnd, msgPopup, 0, reinterpret_cast<LPARAM>(heapCopy))) {
                 delete heapCopy;
             }
@@ -426,10 +461,16 @@ struct NotificationListenerService::Impl {
     }
 
     void RefreshFromWinRt(bool allowPopup) {
-        if (!listener) return;
+        winrt::Windows::UI::Notifications::Management::UserNotificationListener l{nullptr};
+        {
+            std::lock_guard lk(mutex);
+            l = listener;
+        }
+        if (!l) return;
+
         std::vector<NotificationItem> scanned;
         try {
-            auto list = listener.GetNotificationsAsync(
+            auto list = l.GetNotificationsAsync(
                 winrt::Windows::UI::Notifications::NotificationKinds::Toast).get();
             for (const auto& un : list) {
                 NotificationItem item;
@@ -438,8 +479,8 @@ struct NotificationListenerService::Impl {
                 try {
                     auto appInfo = un.AppInfo();
                     if (appInfo) {
-                        item.appId = WideToUtf8(appInfo.AppUserModelId().c_str());
-                        item.appName = WideToUtf8(appInfo.DisplayInfo().DisplayName().c_str());
+                        item.appId = winrt::to_string(appInfo.AppUserModelId());
+                        item.appName = winrt::to_string(appInfo.DisplayInfo().DisplayName());
                     }
                 } catch (...) {}
                 if (item.appName.empty()) item.appName = MapFriendlyAppName(item.appId);
@@ -455,7 +496,7 @@ struct NotificationListenerService::Impl {
                         auto textEls = binding.GetTextElements();
                         int idx = 0;
                         for (const auto& el : textEls) {
-                            std::string t = TrimStr(WideToUtf8(el.Text().c_str()));
+                            std::string t = TrimAscii(winrt::to_string(el.Text()));
                             if (t.empty()) continue;
                             if (idx == 0) item.title = t;
                             else {
@@ -497,22 +538,6 @@ struct NotificationListenerService::Impl {
         GetSystemTimeAsFileTime(&nowFt);
         int64_t nowTicks = (static_cast<int64_t>(nowFt.dwHighDateTime) << 32) | nowFt.dwLowDateTime;
 
-        const char* sql =
-            "SELECT n.[Id], n.[ArrivalTime], COALESCE(h.[PrimaryId], ''), COALESCE(CAST(n.[Payload] AS TEXT), '') "
-            "FROM Notification n "
-            "LEFT JOIN NotificationHandler h ON n.[HandlerId] = h.[RecordId] "
-            "WHERE n.[Type] = 'toast' AND (n.[ExpiryTime] = 0 OR n.[ExpiryTime] > ?) "
-            "ORDER BY n.[ArrivalTime] DESC LIMIT 40";
-
-        sqlite3_stmt* stmt = nullptr;
-        std::vector<NotificationItem> scanned;
-        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == kSqliteOk && stmt) {
-            // Note: bind not strictly needed if inline condition avoids bind dependency; or query simple + filter C++
-            sqlite3_finalize(stmt);
-            stmt = nullptr;
-        }
-
-        // Simpler & guaranteed zero missing bind symbol: inline integer timestamp literal
         std::string query =
             "SELECT n.[Id], n.[ArrivalTime], COALESCE(h.[PrimaryId], ''), COALESCE(CAST(n.[Payload] AS TEXT), '') "
             "FROM Notification n "
@@ -521,6 +546,8 @@ struct NotificationListenerService::Impl {
             std::to_string(nowTicks) +
             ") ORDER BY n.[ArrivalTime] DESC LIMIT 40";
 
+        sqlite3_stmt* stmt = nullptr;
+        std::vector<NotificationItem> scanned;
         if (sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, nullptr) == kSqliteOk && stmt) {
             while (sqlite3_step(stmt) == kSqliteRow) {
                 NotificationItem item;
@@ -558,13 +585,13 @@ NotificationListenerService::~NotificationListenerService() {
     Shutdown();
 }
 
-void NotificationListenerService::Initialize(HWND notifyHwnd, UINT msgListChanged, UINT msgPopup) {
+void NotificationListenerService::Initialize(HWND notifyHwnd, UINT msgListChanged, UINT msgPopup, bool initialEnabled) {
     if (_impl) return;
     _impl = new Impl();
     _impl->notifyHwnd = notifyHwnd;
     _impl->msgListChanged = msgListChanged;
     _impl->msgPopup = msgPopup;
-    _impl->InitializeAsync();
+    _impl->InitializeAsync(initialEnabled);
 }
 
 void NotificationListenerService::Shutdown() {
@@ -575,7 +602,21 @@ void NotificationListenerService::Shutdown() {
 }
 
 void NotificationListenerService::SetEnabled(bool enabled) {
-    if (_impl) _impl->enabled.store(enabled);
+    if (!_impl) return;
+    bool prev = _impl->enabled.exchange(enabled);
+    if (!enabled && prev) {
+        {
+            std::lock_guard lk(_impl->mutex);
+            _impl->items.clear();
+            _impl->items.shrink_to_fit();
+            _impl->lastDbWriteTicks = 0;
+        }
+        if (_impl->notifyHwnd && _impl->msgListChanged) {
+            PostMessageW(_impl->notifyHwnd, _impl->msgListChanged, 0, 0);
+        }
+    } else if (enabled && !prev && _impl->wakeEvent) {
+        SetEvent(_impl->wakeEvent);
+    }
 }
 
 std::vector<NotificationItem> NotificationListenerService::Notifications() const {
@@ -598,22 +639,13 @@ bool NotificationListenerService::IsSupported() const {
     return _impl && (_impl->winrtAllowed.load() || !_impl->wpnDbPath.empty());
 }
 
-bool NotificationListenerService::IsActionCenterSynced() const {
-    return _impl && _impl->winrtAllowed.load();
-}
-
-std::string NotificationListenerService::StatusText() const {
-    if (!_impl) return "Nonaktif";
-    std::lock_guard lk(_impl->mutex);
-    return _impl->statusText;
-}
-
 void NotificationListenerService::Dismiss(const std::string& id) {
     if (!_impl) return;
     uint32_t osId = 0;
+    winrt::Windows::UI::Notifications::Management::UserNotificationListener l{nullptr};
     {
         std::lock_guard lk(_impl->mutex);
-        _impl->dismissedIds.insert(id);
+        _impl->RecordDismissedIdLocked(id);
         _impl->SaveDismissedIdsLocked();
         auto it = std::find_if(_impl->items.begin(), _impl->items.end(), [&](const NotificationItem& n) {
             return n.id == id;
@@ -622,9 +654,10 @@ void NotificationListenerService::Dismiss(const std::string& id) {
             osId = it->osId;
             _impl->items.erase(it);
         }
+        if (_impl->winrtAllowed.load()) l = _impl->listener;
     }
-    if (osId > 0 && _impl->winrtAllowed.load() && _impl->listener) {
-        try { _impl->listener.RemoveNotification(osId); } catch (...) {}
+    if (osId > 0 && l) {
+        try { l.RemoveNotification(osId); } catch (...) {}
     }
     if (_impl->notifyHwnd && _impl->msgListChanged) {
         PostMessageW(_impl->notifyHwnd, _impl->msgListChanged, 0, 0);
@@ -634,19 +667,21 @@ void NotificationListenerService::Dismiss(const std::string& id) {
 void NotificationListenerService::ClearAll() {
     if (!_impl) return;
     std::vector<uint32_t> osIds;
+    winrt::Windows::UI::Notifications::Management::UserNotificationListener l{nullptr};
     {
         std::lock_guard lk(_impl->mutex);
         for (const auto& it : _impl->items) {
-            _impl->dismissedIds.insert(it.id);
+            _impl->RecordDismissedIdLocked(it.id);
             if (it.osId > 0) osIds.push_back(it.osId);
         }
         _impl->SaveDismissedIdsLocked();
         _impl->items.clear();
+        if (_impl->winrtAllowed.load()) l = _impl->listener;
     }
-    if (_impl->winrtAllowed.load() && _impl->listener) {
-        try { _impl->listener.ClearNotifications(); } catch (...) {}
+    if (l) {
+        try { l.ClearNotifications(); } catch (...) {}
         for (uint32_t id : osIds) {
-            try { _impl->listener.RemoveNotification(id); } catch (...) {}
+            try { l.RemoveNotification(id); } catch (...) {}
         }
     }
     if (_impl->notifyHwnd && _impl->msgListChanged) {

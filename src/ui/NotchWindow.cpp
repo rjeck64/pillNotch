@@ -1,7 +1,13 @@
 #include "ui/NotchWindow.hpp"
 #include "core/JsonLite.hpp"
 
+#include <dbt.h>
+#include <dwmapi.h>
+#include <mmsystem.h>
 #include <shellapi.h>
+extern "C" {
+#include <hidsdi.h>
+}
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -10,7 +16,6 @@ namespace pn {
 
 namespace {
 
-constexpr UINT_PTR kTimerSpring = 1;
 constexpr UINT_PTR kTimerVisibility = 2;
 constexpr UINT_PTR kTimerCollapseDelay = 3;
 constexpr UINT_PTR kTimerMascot = 4;
@@ -29,12 +34,16 @@ constexpr UINT kWmHardwareUpdated = WM_APP + 103;
 constexpr UINT kWmNotifListChanged = WM_APP + 104;
 constexpr UINT kWmNotifPopup = WM_APP + 105;
 constexpr UINT kWmOsdEvent = WM_APP + 106;
+constexpr UINT kWmDevicesUpdated = WM_APP + 107;
+constexpr UINT kWmDeviceOsd = WM_APP + 108;
+constexpr UINT kWmAnimTick = WM_APP + 109;
 
 constexpr int kGlobalHotkeyId = 9001;
 
 constexpr double kHiddenLensWidth = 116.0;
 constexpr double kHiddenLensHeight = 8.5;
 constexpr double kHiddenLensRadius = 11.0;
+constexpr double kDockExtraHeight = 22.0;
 
 } // namespace
 
@@ -60,9 +69,8 @@ bool NotchWindow::Create(HINSTANCE hInstance) {
     wc.lpszClassName = L"PillNotchOverlayWindow";
     RegisterClassExW(&wc);
 
-    _screen = Win32Helper::GetPrimaryScreenBounds();
-    _winW = std::max(640.0, _settings.expandedWidth + 80.0);
-    _winH = std::max(210.0, _settings.expandedHeight + _settings.pillTopMargin + 44.0);
+    _screen = ResolveTargetScreenBounds();
+    ComputeFullWindowDims(_winW, _winH);
 
     int pxW = static_cast<int>(std::ceil(_winW * _screen.scaleX));
     int pxH = static_cast<int>(std::ceil(_winH * _screen.scaleY));
@@ -108,69 +116,7 @@ bool NotchWindow::Create(HINSTANCE hInstance) {
     _notesData = NotesService::Load();
     _shelfPaths = ShortcutsService::Load();
 
-    // Initialize lightweight owned text popups for Notes, Find, and Todo/Timer input
-    _notesPopup.Create(_hwnd, true, _notesData.wordWrap, true);
-    _notesPopup.SetFontSizePt(_notesData.fontSize, _screen.scaleX);
-    _notesPopup.SetPlaceholder(L"Tulis catatan cepat di sini... (Ctrl+F cari)");
-    _notesPopup.SetText(_notesData.content);
-    _notesPopup.onScrollChanged = [this]() {
-        if (!_springActive) Render();
-    };
-    _notesPopup.onTextChanged = [this](const std::string& text) {
-        if (_notesData.content != text) {
-            _notesData.content = text;
-            _notesDirty = true;
-            _notesStatusMsg = "Menyimpan...";
-            SetTimer(_hwnd, kTimerNotesAutoSave, 650, nullptr);
-        }
-        _notesPopup.GetCaretMetrics(_notesLine, _notesCol, _notesLineCount, _notesCharCount);
-        Render();
-    };
-    _notesPopup.onFocusChanged = [this](bool) {
-        Render();
-    };
-    _notesPopup.GetCaretMetrics(_notesLine, _notesCol, _notesLineCount, _notesCharCount);
-
-    _findPopup.Create(_hwnd, false, false);
-    _findPopup.SetFontSizePt(9.5, _screen.scaleX);
-    _findPopup.onSubmitted = [this](const std::string& needle) {
-        _notesPopup.FindAndSelectNext(needle);
-    };
-    _findPopup.onCancelled = [this]() {
-        _notesShowFind = false;
-        _findPopup.Hide();
-        Render();
-    };
-
-    _inlinePopup.Create(_hwnd, false, false);
-    _inlinePopup.SetFontSizePt(9.3, _screen.scaleX);
-    _inlinePopup.onSubmitted = [this](const std::string&) {
-        CloseInlinePopup(true);
-    };
-    _inlinePopup.onCancelled = [this]() {
-        CloseInlinePopup(false);
-    };
-    _inlinePopup.onFocusChanged = [this](bool focused) {
-        if (!focused && _inlineKind != InlinePopupKind::None) {
-            bool commit = false;
-            if (_inlineKind == InlinePopupKind::TodoAdd && _hwnd) {
-                POINT pt{};
-                if (GetCursorPos(&pt) && ScreenToClient(_hwnd, &pt)) {
-                    double dx = pt.x / _screen.scaleX;
-                    double dy = pt.y / _screen.scaleY;
-                    if (dx >= _inlineRect.x + _inlineRect.w - 4.0 &&
-                        dx <= _inlineRect.x + _inlineRect.w + 30.0 &&
-                        dy >= _inlineRect.y - 4.0 &&
-                        dy <= _inlineRect.y + _inlineRect.h + 4.0) {
-                        commit = true;
-                    }
-                }
-            }
-            CloseInlinePopup(commit);
-        }
-    };
-
-    // Start core background/COM/WinRT services
+    // Start core background/COM/WinRT services (HardwareMonitor & text popups start lazily on demand)
     _media.InitializeAsync(_hwnd, kWmMediaChanged);
     _lyrics.Initialize(_hwnd, kWmLyricsChanged);
 
@@ -181,18 +127,65 @@ bool NotchWindow::Create(HINSTANCE hInstance) {
             PostMessageW(hwndCapture, kWmHardwareUpdated, 0, 0);
         }
     };
-    _hw.Start();
 
-    _notif.Initialize(_hwnd, kWmNotifListChanged, kWmNotifPopup);
-    _notif.SetEnabled(_settings.enableNotificationsModule);
+    _notif.Initialize(_hwnd, kWmNotifListChanged, kWmNotifPopup, _settings.enableNotificationsModule);
 
-    _osd.Initialize(_hwnd, kWmOsdEvent);
-    _osd.UpdateSettings(
+    _osd.Initialize(
+        _hwnd, kWmOsdEvent,
         _settings.enableSystemOsd,
         _settings.takeOverVolumeKeys,
         _settings.suppressWindowsNativeOsd,
         _settings.showKeyLockOsd,
         _settings.showPowerOsd);
+
+    _laptopBatt = DeviceBatteryService::ReadLaptopBatterySync();
+    _devices.SetOsdPreferences(_settings.showDeviceConnectOsd, _settings.showLowBatteryAlert);
+    _devices.SetBackgroundScanEnabled(_settings.enableDevicesModule || _settings.showDeviceConnectOsd || _settings.showLowBatteryAlert);
+    _devices.Initialize(_hwnd, kWmDevicesUpdated, kWmDeviceOsd);
+
+    GUID hidGuid{};
+    HidD_GetHidGuid(&hidGuid);
+    DEV_BROADCAST_DEVICEINTERFACE_W dbi{};
+    dbi.dbcc_size = sizeof(dbi);
+    dbi.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+    dbi.dbcc_classguid = hidGuid;
+    _devNotifyHid = RegisterDeviceNotificationW(_hwnd, &dbi, DEVICE_NOTIFY_WINDOW_HANDLE);
+
+    _animStop = false;
+    _animRunning.store(false);
+    _animTickPending.store(false);
+    _animThread = std::thread([this]() {
+        bool timerResActive = false;
+        while (true) {
+            {
+                std::unique_lock<std::mutex> lk(_animMutex);
+                if (!_animRunning.load() && timerResActive) {
+                    timeEndPeriod(1);
+                    timerResActive = false;
+                }
+                _animCv.wait(lk, [this]() { return _animStop || _animRunning.load(); });
+                if (_animStop) break;
+                if (!timerResActive) {
+                    timeBeginPeriod(1);
+                    timerResActive = true;
+                }
+            }
+            if (FAILED(DwmFlush())) {
+                Sleep(7);
+            }
+            if (_animStop) break;
+            if (_animRunning.load() && _hwnd && IsWindow(_hwnd)) {
+                if (!_animTickPending.exchange(true)) {
+                    if (!PostMessageW(_hwnd, kWmAnimTick, 0, 0)) {
+                        _animTickPending.store(false);
+                    }
+                }
+            }
+        }
+        if (timerResActive) {
+            timeEndPeriod(1);
+        }
+    });
 
     TransitionToState(_isPinned ? IslandVisualState::Expanded : IslandVisualState::Collapsed, false);
     RegisterGlobalHotkey();
@@ -206,8 +199,17 @@ bool NotchWindow::Create(HINSTANCE hInstance) {
 }
 
 void NotchWindow::Destroy() {
+    {
+        std::lock_guard<std::mutex> lk(_animMutex);
+        _animStop = true;
+        _animRunning.store(false);
+    }
+    _animCv.notify_all();
+    if (_animThread.joinable()) {
+        _animThread.join();
+    }
+
     if (_notesDirty) {
-        _notesData.updatedAt = TodoService::NowIso8601();
         NotesService::Save(_notesData);
         _notesDirty = false;
     }
@@ -216,6 +218,11 @@ void NotchWindow::Destroy() {
     _findPopup.Destroy();
     _notesPopup.Destroy();
 
+    if (_devNotifyHid) {
+        UnregisterDeviceNotification(_devNotifyHid);
+        _devNotifyHid = nullptr;
+    }
+    _devices.Shutdown();
     _osd.Shutdown();
     _notif.Shutdown();
     _hw.Stop();
@@ -223,7 +230,6 @@ void NotchWindow::Destroy() {
     _media.Shutdown();
 
     _fileIconCache.clear();
-    _fileMetaCache.clear();
     _collapsedLyricFmt = nullptr;
     _titleLeftFmt = nullptr;
     _lyricActiveFmt = nullptr;
@@ -232,10 +238,12 @@ void NotchWindow::Destroy() {
     _timerDigitalFmt = nullptr;
     _collapsedTimerNumFmt = nullptr;
     _cachedArtBitmap = nullptr;
-    _cachedArtSig.clear();
+    _cachedArtVersion = 0;
+    _cachedFillGeom = nullptr;
+    _cachedRimGeom = nullptr;
 
     if (_hwnd) {
-        for (UINT_PTR id = 1; id <= 12; ++id) KillTimer(_hwnd, id);
+        for (UINT_PTR id = 2; id <= 12; ++id) KillTimer(_hwnd, id);
         UnregisterGlobalHotkey();
         DestroyWindow(_hwnd);
         _hwnd = nullptr;
@@ -262,8 +270,20 @@ void NotchWindow::ApplySettings() {
     }
     if (_visibleTabs.empty()) _visibleTabs.push_back("TabMusic");
     if (_currentTabIdx >= static_cast<int>(_visibleTabs.size())) _currentTabIdx = 0;
+    _prevTabKey.clear();
+    _prevTabIdx = -1;
+    _tabAnim = 1.0;
+    _tabAnimVel = 0.0;
+    _tabAnimActive = false;
+
+    _cachedBgArgb = 0xFF000000u;
+    _cachedAccentArgb = 0xFF60A5FAu;
+    NotchSettings::ParseHexColor(_settings.backgroundHex, _cachedBgArgb);
+    NotchSettings::ParseHexColor(_settings.accentHex, _cachedAccentArgb);
 
     _hw.SetIntervalMs(_settings.monitorIntervalMs);
+    _devices.SetOsdPreferences(_settings.showDeviceConnectOsd, _settings.showLowBatteryAlert);
+    _devices.SetBackgroundScanEnabled(_settings.enableDevicesModule || _settings.showDeviceConnectOsd || _settings.showLowBatteryAlert);
     _notif.SetEnabled(_settings.enableNotificationsModule);
     _osd.UpdateSettings(
         _settings.enableSystemOsd,
@@ -281,11 +301,85 @@ void NotchWindow::ApplySettings() {
     }
 }
 
+void NotchWindow::ComputeFullWindowDims(double& outW, double& outH) const {
+    outW = std::max(680.0, _settings.expandedWidth + 140.0);
+    outH = std::max(270.0, _settings.expandedHeight + kDockExtraHeight + _settings.pillTopMargin + 64.0);
+}
+
+bool NotchWindow::EnsureSurfaceForTarget(double targetW, double targetH) {
+    if (!_hwnd) return false;
+    double fullW = 0.0, fullH = 0.0;
+    ComputeFullWindowDims(fullW, fullH);
+    double needW = targetW + 90.0;
+    double needH = targetH + _settings.pillTopMargin + 36.0;
+    if (needW > _winW || needH > _winH) {
+        _winW = std::max(_winW, std::max(fullW, needW));
+        _winH = std::max(_winH, std::max(fullH, needH));
+        int pxW = static_cast<int>(std::ceil(_winW * _screen.scaleX));
+        int pxH = static_cast<int>(std::ceil(_winH * _screen.scaleY));
+        return _d2d.ResizeSurface(pxW, pxH, _screen.scaleX);
+    }
+    return false;
+}
+
+void NotchWindow::TryShrinkSurfaceToCompact() {
+    if (!_hwnd || IsAnyAnimActive()) return;
+    if (!_isAutoHidden && _visualState != IslandVisualState::Collapsed) return;
+
+    double fullW = 0.0, fullH = 0.0;
+    ComputeFullWindowDims(fullW, fullH);
+    double compactW = std::clamp(std::ceil(std::max(_animW, _targetW)) + 76.0, 196.0, fullW);
+    double compactH = std::clamp(std::ceil(std::max(_animH, _targetH) + _settings.pillTopMargin) + 28.0, 44.0, fullH);
+
+    int pxW = static_cast<int>(std::ceil(compactW * _screen.scaleX));
+    int pxH = static_cast<int>(std::ceil(compactH * _screen.scaleY));
+    int curArea = _d2d.SurfaceWidthPx() * _d2d.SurfaceHeightPx();
+    if (pxW * pxH < (curArea * 3) / 4) {
+        _winW = compactW;
+        _winH = compactH;
+        _d2d.ResizeSurface(pxW, pxH, _screen.scaleX);
+        Render();
+        ScheduleWorkingSetTrim(2000);
+    }
+}
+
+ScreenBounds NotchWindow::ResolveTargetScreenBounds() const {
+    switch (_settings.monitorMode) {
+        case MonitorPlacementMode::FollowCursor: {
+            POINT pt{};
+            if (GetCursorPos(&pt)) {
+                return Win32Helper::GetMonitorBoundsForPoint(pt, _hwnd);
+            }
+            return Win32Helper::GetPrimaryScreenBounds(_hwnd);
+        }
+        case MonitorPlacementMode::FollowActiveWindow:
+            return Win32Helper::GetMonitorBoundsForForegroundWindow(_hwnd);
+        case MonitorPlacementMode::SelectedMonitor:
+        default:
+            return _settings.targetMonitorName.empty()
+                ? Win32Helper::GetPrimaryScreenBounds(_hwnd)
+                : Win32Helper::GetMonitorBoundsByDeviceName(_settings.targetMonitorName, _hwnd);
+    }
+}
+
 void NotchWindow::UpdateWindowPlacementAndSurface() {
     if (!_hwnd) return;
-    _screen = Win32Helper::GetPrimaryScreenBounds(_hwnd);
-    _winW = std::max(640.0, _settings.expandedWidth + 80.0);
-    _winH = std::max(210.0, _settings.expandedHeight + _settings.pillTopMargin + 44.0);
+    _screen = ResolveTargetScreenBounds();
+    double fullW = 0.0, fullH = 0.0;
+    ComputeFullWindowDims(fullW, fullH);
+    if (!IsAnyAnimActive() && (_isAutoHidden || _visualState == IslandVisualState::Collapsed)) {
+        double tw = _targetW, th = _targetH;
+        if (_visualState == IslandVisualState::Collapsed && !_isAutoHidden) {
+            GetTargetDimensions(IslandVisualState::Collapsed, tw, th);
+        }
+        double refW = std::max({ _animW, _targetW, tw });
+        double refH = std::max({ _animH, _targetH, th });
+        _winW = std::clamp(std::ceil(refW) + 76.0, 196.0, fullW);
+        _winH = std::clamp(std::ceil(refH + _settings.pillTopMargin) + 28.0, 44.0, fullH);
+    } else {
+        _winW = fullW;
+        _winH = fullH;
+    }
 
     int pxW = static_cast<int>(std::ceil(_winW * _screen.scaleX));
     int pxH = static_cast<int>(std::ceil(_winH * _screen.scaleY));
@@ -406,7 +500,7 @@ bool NotchWindow::ShouldShowMusicLyricsPanel() const {
 void NotchWindow::GetTargetDimensions(IslandVisualState state, double& outW, double& outH) const {
     if (state == IslandVisualState::Expanded) {
         outW = _settings.expandedWidth;
-        outH = _settings.expandedHeight;
+        outH = _settings.expandedHeight + (_dockTargetOpen ? kDockExtraHeight : 0.0);
         return;
     }
     if (state == IslandVisualState::NotificationPeek) {
@@ -415,8 +509,13 @@ void NotchWindow::GetTargetDimensions(IslandVisualState state, double& outW, dou
         return;
     }
     if (state == IslandVisualState::SystemOsdPeek) {
-        outW = std::min(_settings.expandedWidth, 282.0);
-        outH = 48.0;
+        if (_activeOsd.kind == SystemOsdKind::DeviceBattery) {
+            outW = std::min(_settings.expandedWidth, 304.0);
+            outH = 54.0;
+        } else {
+            outW = std::min(_settings.expandedWidth, 282.0);
+            outH = 48.0;
+        }
         return;
     }
     double cw = _settings.collapsedWidth;
@@ -450,17 +549,17 @@ double NotchWindow::GetTargetCornerRadius(IslandVisualState state) const {
     if (_settings.displayMode == NotchDisplayMode::AttachedNotch) {
         switch (state) {
             case IslandVisualState::Expanded: return 26.0;
-            case IslandVisualState::NotificationPeek: return 17.0;
-            case IslandVisualState::SystemOsdPeek: return 15.0;
-            default: return 14.0;
+            case IslandVisualState::NotificationPeek: return 19.0;
+            case IslandVisualState::SystemOsdPeek: return 17.0;
+            default: return 15.0;
         }
     }
     double cw = 0, ch = 0;
     GetTargetDimensions(IslandVisualState::Collapsed, cw, ch);
     switch (state) {
-        case IslandVisualState::Expanded: return 24.0;
-        case IslandVisualState::NotificationPeek: return 17.0;
-        case IslandVisualState::SystemOsdPeek: return 15.0;
+        case IslandVisualState::Expanded: return 26.0;
+        case IslandVisualState::NotificationPeek: return 19.0;
+        case IslandVisualState::SystemOsdPeek: return 17.0;
         default: return ch * 0.5;
     }
 }
@@ -484,12 +583,32 @@ void NotchWindow::TransitionToState(IslandVisualState targetState, bool animate)
     }
     if (targetState != IslandVisualState::Expanded) {
         SyncPopupEditors(true);
+        _dockTargetOpen = false;
+        _dockAnim = 0.0;
+        _dockAnimVel = 0.0;
+        _dockAnimActive = false;
+        _lastDockHover = false;
+        _prevTabKey.clear();
+        _prevTabIdx = -1;
+        _tabAnim = 1.0;
+        _tabAnimVel = 0.0;
+        _tabAnimActive = false;
     }
 
     _visualState = targetState;
     if (targetState == IslandVisualState::Collapsed) {
         _manualForceVisible = false;
         if (!_isAutoHidden) ScheduleWorkingSetTrim(3500);
+    } else {
+        _idleMascotTarget = 0.0;
+        _idleMascotAnim = 0.0;
+        _idleMascotVel = 0.0;
+        _idleMascotAnimActive = false;
+        _eyeLookAnimActive = false;
+        _mascotSleepy = false;
+        _mascotHappy = false;
+        _eyeTargetShiftX = 0.0f;
+        _eyeTargetShiftY = 0.0f;
     }
 
     SyncHardwareDemandMode();
@@ -507,32 +626,73 @@ void NotchWindow::TransitionToState(IslandVisualState targetState, bool animate)
         _animH = _targetH = h;
         _animR = _targetR = r;
         _velW = _velH = _velR = 0.0;
+        EnsureSurfaceForTarget(w, h);
         Render();
+        TryShrinkSurfaceToCompact();
         return;
     }
     StartSpring(w, h, r, targetState != IslandVisualState::Collapsed);
 }
 
-void NotchWindow::StartSpring(double w, double h, double r, bool isExpanding) {
+bool NotchWindow::IsAnyAnimActive() const {
+    return _springActive || _dockAnimActive || _tabAnimActive || _idleMascotAnimActive || _eyeLookAnimActive;
+}
+
+void NotchWindow::EnsureAnimLoopStarted() {
+    if (!IsAnyAnimActive()) {
+        QueryPerformanceCounter(&_lastSpringTicks);
+    }
+}
+
+void NotchWindow::SetAnimLoopActive(bool active) {
+    {
+        std::lock_guard<std::mutex> lk(_animMutex);
+        _animRunning.store(active);
+    }
+    _animCv.notify_all();
+}
+
+void NotchWindow::StartSpring(double w, double h, double r, bool isExpanding, bool hidePopupsOnShrink) {
+    double dw = w - _animW;
+    double dh = h - _animH;
     _targetW = w;
     _targetH = h;
     _targetR = r;
     _springIsExpanding = isExpanding;
-    if (!isExpanding) {
+    if (isExpanding && !_isAutoHidden && (std::abs(dw) > 12.0 || std::abs(dh) > 8.0)) {
+        _velW = std::clamp(_velW + dw * 1.25, -420.0, 420.0);
+        _velH = std::clamp(_velH + dh * 0.55, -220.0, 220.0);
+    }
+    if (!isExpanding && hidePopupsOnShrink) {
         SyncPopupEditors(true);
     }
+    if (EnsureSurfaceForTarget(w, h)) Render();
     if (!_springActive && _hwnd) {
-        QueryPerformanceCounter(&_lastSpringTicks);
+        EnsureAnimLoopStarted();
         _springActive = true;
-        SetTimer(_hwnd, kTimerSpring, 8, nullptr);
+        SetAnimLoopActive(true);
+    }
+}
+
+void NotchWindow::TriggerBubblePulse(double dvW, double dvH, double dvR) {
+    if (!_hwnd || _isAutoHidden || IsEditingText()) return;
+    _velW = std::clamp(_velW + dvW, -420.0, 420.0);
+    _velH = std::clamp(_velH + dvH, -240.0, 240.0);
+    _velR = std::clamp(_velR + dvR, -45.0, 45.0);
+    _springIsExpanding = true;
+    if (EnsureSurfaceForTarget(_targetW, _targetH)) Render();
+    if (!_springActive) {
+        EnsureAnimLoopStarted();
+        _springActive = true;
+        SetAnimLoopActive(true);
     }
 }
 
 void NotchWindow::StopSpring() {
-    if (_springActive && _hwnd) {
-        KillTimer(_hwnd, kTimerSpring);
-    }
     _springActive = false;
+    if (!IsAnyAnimActive()) {
+        SetAnimLoopActive(false);
+    }
     SyncPopupEditors(false);
 }
 
@@ -542,44 +702,109 @@ void NotchWindow::StepSpringValue(double& value, double& velocity, double target
     value += velocity * dt;
 }
 
-void NotchWindow::StepSpringTick() {
+void NotchWindow::StepAnimationTick() {
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
     double dt = std::clamp((now.QuadPart - _lastSpringTicks.QuadPart) / static_cast<double>(_qpcFreq.QuadPart), 0.001, 0.025);
     _lastSpringTicks = now;
 
-    int refMs = _springIsExpanding ? _settings.expandDurationMs : _settings.collapseDurationMs;
-    double speedScale = std::clamp(240.0 / std::max(80.0, static_cast<double>(refMs)), 0.65, 1.75);
-
-    double omegaW = (_springIsExpanding ? 13.8 : 15.5) * speedScale;
-    double zetaW = _springIsExpanding ? 0.83 : 0.92;
-    double omegaH = (_springIsExpanding ? 14.0 : 16.0) * speedScale;
-    double zetaH = _springIsExpanding ? 0.90 : 0.96;
-    double omegaR = omegaH;
-    double zetaR = _springIsExpanding ? 0.92 : 0.96;
-
     int steps = std::max(1, static_cast<int>(std::ceil(dt / 0.004)));
-    double h = dt / steps;
-    for (int i = 0; i < steps; ++i) {
-        StepSpringValue(_animW, _velW, _targetW, omegaW, zetaW, h);
-        StepSpringValue(_animH, _velH, _targetH, omegaH, zetaH, h);
-        StepSpringValue(_animR, _velR, _targetR, omegaR, zetaR, h);
+    double stepDt = dt / steps;
+
+    if (_springActive) {
+        int refMs = _springIsExpanding ? _settings.expandDurationMs : _settings.collapseDurationMs;
+        double speedScale = std::clamp(240.0 / std::max(80.0, static_cast<double>(refMs)), 0.65, 1.75);
+
+        double omegaW = (_springIsExpanding ? 22.0 : 24.0) * speedScale;
+        double zetaW  = _springIsExpanding ? 0.56 : (_isAutoHidden ? 0.72 : 0.60);
+        double omegaH = (_springIsExpanding ? 18.8 : 21.0) * speedScale;
+        double zetaH  = _springIsExpanding ? 0.54 : (_isAutoHidden ? 0.80 : 0.58);
+        double omegaR = (_springIsExpanding ? 20.0 : 22.5) * speedScale;
+        double zetaR  = _springIsExpanding ? 0.58 : (_isAutoHidden ? 0.76 : 0.62);
+
+        for (int i = 0; i < steps; ++i) {
+            StepSpringValue(_animW, _velW, _targetW, omegaW, zetaW, stepDt);
+            StepSpringValue(_animH, _velH, _targetH, omegaH, zetaH, stepDt);
+            StepSpringValue(_animR, _velR, _targetR, omegaR, zetaR, stepDt);
+        }
+
+        bool settled =
+            std::abs(_targetW - _animW) < 0.08 && std::abs(_velW) < 0.8 &&
+            std::abs(_targetH - _animH) < 0.08 && std::abs(_velH) < 0.8 &&
+            std::abs(_targetR - _animR) < 0.08 && std::abs(_velR) < 0.8;
+
+        if (settled) {
+            _animW = _targetW;
+            _animH = _targetH;
+            _animR = _targetR;
+            _velW = _velH = _velR = 0.0;
+            StopSpring();
+        }
     }
 
-    bool settled =
-        std::abs(_targetW - _animW) < 0.12 && std::abs(_velW) < 1.2 &&
-        std::abs(_targetH - _animH) < 0.12 && std::abs(_velH) < 1.2 &&
-        std::abs(_targetR - _animR) < 0.10;
+    if (_dockAnimActive) {
+        double target = _dockTargetOpen ? 1.0 : 0.0;
+        double omegaD = _dockTargetOpen ? 23.0 : 25.0;
+        double zetaD = _dockTargetOpen ? 0.58 : 0.72;
+        for (int i = 0; i < steps; ++i) {
+            StepSpringValue(_dockAnim, _dockAnimVel, target, omegaD, zetaD, stepDt);
+        }
+        _dockAnim = std::clamp(_dockAnim, -0.03, 1.12);
+        if (std::abs(target - _dockAnim) < 0.008 && std::abs(_dockAnimVel) < 0.05) {
+            _dockAnim = target;
+            _dockAnimVel = 0.0;
+            _dockAnimActive = false;
+        }
+    }
 
-    if (settled) {
-        _animW = _targetW;
-        _animH = _targetH;
-        _animR = _targetR;
-        _velW = _velH = _velR = 0.0;
-        StopSpring();
+    if (_tabAnimActive) {
+        double speedScale = std::clamp(240.0 / std::max(80.0, static_cast<double>(_settings.expandDurationMs)), 0.75, 1.65);
+        double omegaT = 23.5 * speedScale;
+        double zetaT = 0.64;
+        for (int i = 0; i < steps; ++i) {
+            StepSpringValue(_tabAnim, _tabAnimVel, 1.0, omegaT, zetaT, stepDt);
+        }
+        _tabAnim = std::clamp(_tabAnim, 0.0, 1.10);
+        if (std::abs(1.0 - _tabAnim) < 0.006 && std::abs(_tabAnimVel) < 0.05) {
+            _tabAnim = 1.0;
+            _tabAnimVel = 0.0;
+            _tabAnimActive = false;
+            _prevTabKey.clear();
+            _prevTabIdx = -1;
+            SyncPopupEditors(false);
+        }
+    }
+
+    if (_idleMascotAnimActive) {
+        for (int i = 0; i < steps; ++i) {
+            StepSpringValue(_idleMascotAnim, _idleMascotVel, _idleMascotTarget, 18.5, 0.56, stepDt);
+        }
+        _idleMascotAnim = std::clamp(_idleMascotAnim, 0.0, 1.12);
+        if (std::abs(_idleMascotTarget - _idleMascotAnim) < 0.006 && std::abs(_idleMascotVel) < 0.04) {
+            _idleMascotAnim = _idleMascotTarget;
+            _idleMascotVel = 0.0;
+            _idleMascotAnimActive = false;
+        }
+    }
+
+    if (_eyeLookAnimActive) {
+        float damp = static_cast<float>(std::min(1.0, dt * 11.0));
+        _eyeShiftX += (_eyeTargetShiftX - _eyeShiftX) * damp;
+        _eyeShiftY += (_eyeTargetShiftY - _eyeShiftY) * damp;
+        if (std::abs(_eyeTargetShiftX - _eyeShiftX) < 0.04f &&
+            std::abs(_eyeTargetShiftY - _eyeShiftY) < 0.04f) {
+            _eyeShiftX = _eyeTargetShiftX;
+            _eyeShiftY = _eyeTargetShiftY;
+            _eyeLookAnimActive = false;
+        }
+    }
+
+    if (!IsAnyAnimActive()) {
+        SetAnimLoopActive(false);
     }
 
     Render();
+    TryShrinkSurfaceToCompact();
 }
 
 void NotchWindow::Render() {
@@ -598,14 +823,20 @@ void NotchWindow::Render() {
     double lensRatio = _isUsingCurvedLens ? (rawLens * rawLens * (3.0 - 2.0 * rawLens)) : 0.0;
 
     float maxR = std::min(h * 0.5f + 4.0f, 34.0f);
-    float clampedR = std::clamp(static_cast<float>(_animR), 3.0f, std::max(3.5f, maxR));
+    float velBulge = (_springActive && !_isAutoHidden && lensRatio < 0.05)
+        ? std::clamp(static_cast<float>(_velH * 0.008 - _velW * 0.0025), -2.5f, 3.5f)
+        : 0.0f;
+    float clampedR = std::clamp(static_cast<float>(_animR) + velBulge, 3.0f, std::max(3.5f, maxR));
     float topRadius = 0.0f;
     float topMargin = 0.0f;
 
     if (_settings.displayMode == NotchDisplayMode::FloatingPill) {
         float openRatio = _isUsingCurvedLens ? static_cast<float>(1.0 - lensRatio) : 1.0f;
         topRadius = clampedR * openRatio;
-        topMargin = static_cast<float>(_settings.pillTopMargin * openRatio);
+        float bobY = (_springActive && !_isAutoHidden && lensRatio < 0.05)
+            ? std::clamp(static_cast<float>(_velH * 0.0045), -3.0f, 4.0f) * openRatio
+            : 0.0f;
+        topMargin = std::max(0.5f, static_cast<float>(_settings.pillTopMargin * openRatio) + bobY);
     }
 
     if (!_isAutoHidden && lensRatio <= 0.001) {
@@ -617,42 +848,60 @@ void NotchWindow::Render() {
 
     bool fullyHidden = _isAutoHidden && _isAutoHideFullscreen && !_settings.showAutoHideTopLine && h <= 8.5f;
     if (!fullyHidden) {
-        winrt::com_ptr<ID2D1PathGeometry> fillGeom, rimGeom;
-        _d2d.BuildNotchContour(ox, oy, w, h, topRadius, clampedR, static_cast<float>(lensRatio), fillGeom, rimGeom);
+        float earW = (_settings.displayMode == NotchDisplayMode::AttachedNotch)
+            ? std::clamp(h * 0.14f, 10.0f, 18.0f)
+            : 0.0f;
+        float lensF = static_cast<float>(lensRatio);
+        auto nearEq = [](float a, float b) { return std::abs(a - b) <= 0.005f; };
+        if (!_cachedFillGeom ||
+            !nearEq(_cachedContourOx, ox) || !nearEq(_cachedContourOy, oy) ||
+            !nearEq(_cachedContourW, w) || !nearEq(_cachedContourH, h) ||
+            !nearEq(_cachedContourTopR, topRadius) || !nearEq(_cachedContourBotR, clampedR) ||
+            !nearEq(_cachedContourLens, lensF) || !nearEq(_cachedContourEarW, earW)) {
+            _cachedFillGeom = nullptr;
+            _cachedRimGeom = nullptr;
+            _d2d.BuildNotchContour(ox, oy, w, h, topRadius, clampedR, lensF, _cachedFillGeom, _cachedRimGeom, earW);
+            _cachedContourOx = ox;
+            _cachedContourOy = oy;
+            _cachedContourW = w;
+            _cachedContourH = h;
+            _cachedContourTopR = topRadius;
+            _cachedContourBotR = clampedR;
+            _cachedContourLens = lensF;
+            _cachedContourEarW = earW;
+        }
 
-        uint32_t bgArgb = 0xFF000000u;
-        uint32_t accentArgb = 0xFF60A5FAu;
-        NotchSettings::ParseHexColor(_settings.backgroundHex, bgArgb);
-        NotchSettings::ParseHexColor(_settings.accentHex, accentArgb);
+        uint32_t bgArgb = _cachedBgArgb;
+        uint32_t accentArgb = _cachedAccentArgb;
 
         float masterAlpha = _isAutoHidden && (_isAutoHideFullscreen || !_settings.showAutoHideTopLine)
             ? std::clamp(static_cast<float>((h - 7.5f) / 14.0f), 0.0f, 1.0f)
             : 1.0f;
 
-        if (masterAlpha > 0.01f && fillGeom) {
-            winrt::com_ptr<ID2D1SolidColorBrush> bgBrush, rimBrush, edgeBrush;
-            rt->CreateSolidColorBrush(ArgbToColorF(bgArgb, masterAlpha), bgBrush.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, static_cast<float>(0.24 * lensRatio * masterAlpha)), rimBrush.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, static_cast<float>(0.11 * (1.0 - lensRatio) * masterAlpha)), edgeBrush.put());
+        if (masterAlpha > 0.01f && _cachedFillGeom) {
+            // Lightweight single-pass soft shadow beneath the notch / pill
+            if (h >= 18.0f && lensRatio < 0.5 && masterAlpha > 0.05f) {
+                float shadowStrength = static_cast<float>(1.0 - lensRatio * 2.0) * masterAlpha;
+                if (auto* shBr = _d2d.SolidBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.16f * shadowStrength), 0)) {
+                    rt->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, 3.0f));
+                    rt->FillGeometry(_cachedFillGeom.get(), shBr);
+                    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+                }
+            }
 
-            rt->FillGeometry(fillGeom.get(), bgBrush.get());
-            if (rimGeom && lensRatio > 0.01) {
-                rt->DrawGeometry(rimGeom.get(), rimBrush.get(), 0.9f);
-            } else if (_settings.displayMode == NotchDisplayMode::FloatingPill && edgeBrush && lensRatio < 0.2) {
-                rt->DrawGeometry(fillGeom.get(), edgeBrush.get(), 0.8f);
+            ID2D1SolidColorBrush* bgBrush = _d2d.SolidBrush(ArgbToColorF(bgArgb, masterAlpha), 1);
+            ID2D1SolidColorBrush* edgeBrush = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, static_cast<float>(0.11 * (1.0 - lensRatio) * masterAlpha)), 2);
+
+            if (bgBrush) rt->FillGeometry(_cachedFillGeom.get(), bgBrush);
+            if (_settings.displayMode == NotchDisplayMode::FloatingPill && edgeBrush && lensRatio < 0.2) {
+                rt->DrawGeometry(_cachedFillGeom.get(), edgeBrush, 0.8f);
             }
 
             if (lensRatio > 0.45 && _isAutoHidden && !_isAutoHideFullscreen && _settings.showAutoHideTopLine) {
                 RenderAutoHideBezelDots(rt, ox, oy, w, static_cast<float>(lensRatio * masterAlpha), accentArgb);
             }
 
-            winrt::com_ptr<ID2D1Layer> clipLayer;
-            bool pushedLayer = SUCCEEDED(rt->CreateLayer(clipLayer.put())) && clipLayer;
-            if (pushedLayer) {
-                rt->PushLayer(
-                    D2D1::LayerParameters(D2D1::InfiniteRect(), fillGeom.get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
-                    clipLayer.get());
-            }
+            rt->PushAxisAlignedClip(D2D1::RectF(ox + 2.0f, oy, ox + w - 2.0f, oy + h - 1.5f), D2D1_ANTIALIAS_MODE_ALIASED);
 
             if (lensRatio < 0.35 && _visualState == IslandVisualState::Collapsed && h >= 18.0f) {
                 float cAlpha = masterAlpha * std::clamp(static_cast<float>((0.35 - lensRatio) / 0.35), 0.0f, 1.0f);
@@ -663,26 +912,37 @@ void NotchWindow::Render() {
             } else if (lensRatio < 0.25 && _visualState == IslandVisualState::SystemOsdPeek && h >= 30.0f) {
                 float cAlpha = masterAlpha * std::clamp((h - 30.0f) / 12.0f, 0.0f, 1.0f);
                 RenderSystemOsdPeek(rt, ox, oy, w, h, cAlpha, accentArgb);
-            } else if (lensRatio < 0.20 && _visualState == IslandVisualState::Expanded && h >= 72.0f) {
-                float cAlpha = masterAlpha * std::clamp((h - 72.0f) / 36.0f, 0.0f, 1.0f);
+            } else if (lensRatio < 0.20 && _visualState == IslandVisualState::Expanded && h >= 90.0f) {
+                float cAlpha = masterAlpha * std::clamp((h - 90.0f) / 52.0f, 0.0f, 1.0f);
                 RenderExpandedTabContent(rt, ox, oy, w, h, cAlpha, accentArgb);
             }
 
-            if (pushedLayer) {
-                rt->PopLayer();
-            }
+            rt->PopAxisAlignedClip();
         }
     }
 
     int pxX = _screen.left + (_screen.width - _d2d.SurfaceWidthPx()) / 2;
     int pxY = _screen.top;
     _d2d.EndDrawAndPresent(_hwnd, pxX, pxY);
-    SyncPopupEditors(false);
+    if (!_springActive && !_tabAnimActive) {
+        SyncPopupEditors(false);
+    }
 }
 
 void NotchWindow::EvaluateAutoVisibility() {
     if (!_hwnd) return;
-    auto obs = Win32Helper::DetectPrimaryTopObstruction(_hwnd, std::max(100.0, _animW * 0.5 + 24.0));
+    if (_settings.monitorMode != MonitorPlacementMode::SelectedMonitor &&
+        !IsEditingText() && _draggingSliderAction.empty() &&
+        !(_visualState == IslandVisualState::Expanded && _isMouseOver)) {
+        ScreenBounds desired = ResolveTargetScreenBounds();
+        if (desired.left != _screen.left || desired.top != _screen.top ||
+            desired.width != _screen.width || desired.height != _screen.height ||
+            std::abs(desired.scaleX - _screen.scaleX) > 0.01) {
+            UpdateWindowPlacementAndSurface();
+            Render();
+        }
+    }
+    auto obs = Win32Helper::DetectTopObstructionOnScreen(_hwnd, _screen, std::max(100.0, _animW * 0.5 + 24.0));
     auto now = std::chrono::steady_clock::now();
 
     // Revert collapsed pill back to idle Mascot Eyes after media stays paused/inactive (>= 15s)
@@ -720,22 +980,36 @@ void NotchWindow::EvaluateAutoVisibility() {
          (_settings.hideInFullscreenApps && !_settings.IsAppAutoHideExcluded(obs.activeProcessName)));
 
     bool cursorInTrigger = Win32Helper::IsCursorInTopCenterTriggerZone(
-        _hwnd,
+        _screen,
         _isAutoHidden ? (isEffectivelyFullscreen ? 58.0 : 64.0) : std::max(90.0, _animW * 0.5 + 10.0),
-        isEffectivelyFullscreen ? 2.5 : (_isAutoHidden ? 9.0 : 6.0));
+        isEffectivelyFullscreen ? 2.5 : (_isAutoHidden ? 5.0 : 6.0));
 
     bool fullscreenDwellTriggered = false;
-    if (isEffectivelyFullscreen && cursorInTrigger) {
+    bool autoHideDwellTriggered = false;
+    if (obs.isForegroundMovingOrSizing) {
+        _fullscreenTopDwellStart = {};
+        _autoHideTopDwellStart = {};
+        cursorInTrigger = false;
+    } else if (isEffectivelyFullscreen && cursorInTrigger) {
+        _autoHideTopDwellStart = {};
         if (_fullscreenTopDwellStart == std::chrono::steady_clock::time_point{}) {
             _fullscreenTopDwellStart = now;
         }
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - _fullscreenTopDwellStart).count();
-        fullscreenDwellTriggered = ms >= 220;
+        fullscreenDwellTriggered = ms >= 240;
+    } else if (_isAutoHidden && !isEffectivelyFullscreen && cursorInTrigger) {
+        _fullscreenTopDwellStart = {};
+        if (_autoHideTopDwellStart == std::chrono::steady_clock::time_point{}) {
+            _autoHideTopDwellStart = now;
+        }
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - _autoHideTopDwellStart).count();
+        autoHideDwellTriggered = ms >= 120;
     } else {
         _fullscreenTopDwellStart = {};
+        _autoHideTopDwellStart = {};
     }
 
-    if ((!isEffectivelyFullscreen && cursorInTrigger) || fullscreenDwellTriggered) {
+    if ((!_isAutoHidden && !isEffectivelyFullscreen && cursorInTrigger) || autoHideDwellTriggered || fullscreenDwellTriggered) {
         _topEdgeHoldUntil = now + std::chrono::milliseconds(850);
         if (fullscreenDwellTriggered) _manualForceVisible = true;
         bool wasHiddenOrCollapsed = _isAutoHidden || _visualState == IslandVisualState::Collapsed;
@@ -748,9 +1022,72 @@ void NotchWindow::EvaluateAutoVisibility() {
     int ox = static_cast<int>((_winW - _animW) * 0.5);
     int oy = _settings.displayMode == NotchDisplayMode::FloatingPill ? static_cast<int>(_settings.pillTopMargin) : 0;
     bool cursorInNotch = !_isAutoHidden && (_isMouseOver || IsEditingText() ||
-        Win32Helper::IsCursorOverRect(_hwnd, ox, oy, static_cast<int>(_animW), static_cast<int>(_animH)));
+        Win32Helper::IsCursorOverRect(_hwnd, _screen, ox, oy, static_cast<int>(_animW), static_cast<int>(_animH)));
     bool shouldHide = ComputeAutoVisibilityDecision(obs, now, cursorInNotch);
     SetAutoHidden(shouldHide, isEffectivelyFullscreen);
+}
+
+void NotchWindow::UpdateIdleMascotState() {
+    if (!_hwnd) return;
+    bool eligible = !_isAutoHidden && _visualState == IslandVisualState::Collapsed &&
+                    !ShouldShowMediaInCollapsedPill() && !_timerRunning && !_timerFinished;
+    if (!eligible) {
+        if (_idleMascotTarget > 0.0 || _idleMascotAnim > 0.01) {
+            _idleMascotTarget = 0.0;
+            _mascotSleepy = false;
+            _mascotHappy = false;
+            EnsureAnimLoopStarted();
+            _idleMascotAnimActive = true;
+            SetAnimLoopActive(true);
+        }
+        return;
+    }
+
+    LASTINPUTINFO lii{ sizeof(LASTINPUTINFO), 0 };
+    DWORD idleMs = 0;
+    if (GetLastInputInfo(&lii)) {
+        idleMs = static_cast<DWORD>(GetTickCount() - lii.dwTime);
+    }
+
+    double newTarget = (idleMs >= 5500) ? 1.0 : 0.0;
+    bool newSleepy = (idleMs >= 35000);
+
+    if (newTarget != _idleMascotTarget) {
+        if (newTarget < 0.5 && _idleMascotAnim > 0.25) {
+            POINT pt{};
+            if (GetCursorPos(&pt)) {
+                double notchCenterX = _screen.left + _screen.width * 0.5;
+                double notchCenterY = _screen.top + 16.0;
+                float nx = static_cast<float>(std::clamp((pt.x - notchCenterX) / std::max(260.0, _screen.width * 0.35), -1.0, 1.0));
+                float ny = static_cast<float>(std::clamp((pt.y - notchCenterY) / std::max(240.0, _screen.height * 0.45), -0.3, 1.0));
+                _eyeTargetShiftX = nx * 5.0f;
+                _eyeTargetShiftY = ny * 1.6f;
+                _eyeScaleY = 1.0f;
+                _mascotHappy = false;
+                EnsureAnimLoopStarted();
+                _eyeLookAnimActive = true;
+            }
+        }
+        _idleMascotTarget = newTarget;
+        EnsureAnimLoopStarted();
+        _idleMascotAnimActive = true;
+        SetAnimLoopActive(true);
+    }
+
+    if (newSleepy != _mascotSleepy) {
+        _mascotSleepy = newSleepy;
+        if (_mascotSleepy) {
+            _mascotHappy = false;
+            _eyeTargetShiftX = 0.0f;
+            _eyeTargetShiftY = 0.5f;
+            EnsureAnimLoopStarted();
+            _eyeLookAnimActive = true;
+            SetAnimLoopActive(true);
+        } else {
+            _eyeScaleY = 1.0f;
+            Render();
+        }
+    }
 }
 
 bool NotchWindow::ComputeAutoVisibilityDecision(const WindowObstructionState& obs, std::chrono::steady_clock::time_point now, bool cursorInNotch) const {
@@ -761,12 +1098,18 @@ bool NotchWindow::ComputeAutoVisibilityDecision(const WindowObstructionState& ob
         return false;
     }
 
+    if (obs.isForegroundMovingOrSizing && obs.isCursorNearTopForSnap && !_isPinned && !IsEditingText()) {
+        _idleSince = {};
+        return true;
+    }
+
     bool activePeek = (_visualState == IslandVisualState::NotificationPeek || _visualState == IslandVisualState::SystemOsdPeek);
     bool keepMiniActive = _settings.keepMiniOnMediaOrTimer &&
         ((_mediaState.hasSession && _mediaState.isPlaying) || _timerRunning);
 
     bool isInteracting = (_visualState == IslandVisualState::Expanded) || activePeek ||
-        _isPinned || IsEditingText() || cursorInNotch || (now < _topEdgeHoldUntil);
+        _isPinned || IsEditingText() || cursorInNotch || (now < _topEdgeHoldUntil) ||
+        (!obs.isFullscreen && now < _trackPeekUntil);
 
     bool appExcluded = !obs.activeProcessName.empty() && _settings.IsAppAutoHideExcluded(obs.activeProcessName);
     bool appForced = !obs.activeProcessName.empty() && _settings.IsAppAutoHideForced(obs.activeProcessName);
@@ -807,12 +1150,12 @@ bool NotchWindow::ComputeAutoVisibilityDecision(const WindowObstructionState& ob
                 _topBarDodgeExitSince = {};
                 if (_isAutoHidden) return true;
                 if (_topBarDodgeEnterSince == std::chrono::steady_clock::time_point{}) _topBarDodgeEnterSince = now;
-                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - _topBarDodgeEnterSince).count() >= 80) return true;
+                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - _topBarDodgeEnterSince).count() >= 160) return true;
             } else {
                 _topBarDodgeEnterSince = {};
                 if (_isAutoHidden && !_settings.hideInMaximizedApps) {
                     if (_topBarDodgeExitSince == std::chrono::steady_clock::time_point{}) _topBarDodgeExitSince = now;
-                    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - _topBarDodgeExitSince).count() < 260) return true;
+                    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - _topBarDodgeExitSince).count() < 320) return true;
                 } else {
                     _topBarDodgeExitSince = {};
                 }
@@ -846,6 +1189,12 @@ void NotchWindow::SetAutoHidden(bool hidden, bool isFullscreen, bool deferStateT
         }
     } else {
         SyncPopupEditors(true);
+        _idleMascotTarget = 0.0;
+        _idleMascotAnim = 0.0;
+        _idleMascotVel = 0.0;
+        _idleMascotAnimActive = false;
+        _mascotSleepy = false;
+        _mascotHappy = false;
         if (_visualState == IslandVisualState::Expanded && !_isPinned) {
             _visualState = IslandVisualState::Collapsed;
             _manualForceVisible = false;
@@ -918,6 +1267,32 @@ void NotchWindow::ShowContextMenu(int screenX, int screenY) {
     }
 }
 
+bool NotchWindow::ComputeDockHover(double dipX, double dipY) const {
+    if (_visualState != IslandVisualState::Expanded || _isAutoHidden || _visibleTabs.empty()) {
+        return false;
+    }
+    double ox = (_winW - _animW) * 0.5;
+    double oy = (_settings.displayMode == NotchDisplayMode::FloatingPill ? _settings.pillTopMargin : 0.0);
+    int nTabs = static_cast<int>(_visibleTabs.size());
+    double dotCenterX = ox + _animW * 0.5;
+
+    if (_dockAnim < 0.15) {
+        double dotsTotalW = std::max(0, nTabs - 1) * 10.5 + 14.0;
+        double dotLeft = dotCenterX - dotsTotalW * 0.5 - 10.0;
+        double dotRight = dotCenterX + dotsTotalW * 0.5 + 10.0;
+        double dotTop = oy + _animH - 22.0;
+        double dotBot = oy + _animH - 2.0;
+        return dipX >= dotLeft && dipX <= dotRight && dipY >= dotTop && dipY <= dotBot;
+    }
+
+    double pillW = nTabs * 26.0 + std::max(0, nTabs - 1) * 3.0 + 16.0;
+    double pillLeft = dotCenterX - pillW * 0.5 - 6.0;
+    double pillRight = dotCenterX + pillW * 0.5 + 6.0;
+    double pillTop = oy + _settings.expandedHeight - 18.0;
+    double pillBot = oy + _settings.expandedHeight + kDockExtraHeight - 2.0;
+    return dipX >= pillLeft && dipX <= pillRight && dipY >= pillTop && dipY <= pillBot;
+}
+
 void NotchWindow::OnMouseMove(int xPx, int yPx) {
     if (!_isMouseOver) {
         TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, _hwnd, 0};
@@ -941,6 +1316,21 @@ void NotchWindow::OnMouseMove(int xPx, int yPx) {
     double rh = _animH * _screen.scaleY;
     bool insideNotch = (xPx >= ox && xPx <= ox + rw && yPx >= oy && yPx <= oy + rh);
 
+    bool dockHover = ComputeDockHover(dipX, dipY);
+    if (dockHover != _dockTargetOpen) {
+        _dockTargetOpen = dockHover;
+        if (!_dockAnimActive) {
+            EnsureAnimLoopStarted();
+            _dockAnimActive = true;
+            SetAnimLoopActive(true);
+        }
+        if (_visualState == IslandVisualState::Expanded && !_isAutoHidden) {
+            double tw = 0, th = 0;
+            GetTargetDimensions(IslandVisualState::Expanded, tw, th);
+            StartSpring(tw, th, GetTargetCornerRadius(IslandVisualState::Expanded), dockHover, false);
+        }
+    }
+
     std::string hoverKey;
     for (int i = static_cast<int>(_hits.size()) - 1; i >= 0; --i) {
         const auto& h = _hits[i];
@@ -949,9 +1339,10 @@ void NotchWindow::OnMouseMove(int xPx, int yPx) {
             break;
         }
     }
-    if (hoverKey != _lastHoverKey) {
+    if (hoverKey != _lastHoverKey || dockHover != _lastDockHover) {
         _lastHoverKey = std::move(hoverKey);
-        if (!_springActive) Render();
+        _lastDockHover = dockHover;
+        if (!IsAnyAnimActive()) Render();
     }
 
     if (insideNotch) {
@@ -990,9 +1381,23 @@ void NotchWindow::OnMouseLeave() {
     _isMouseOver = false;
     _hoverDipX = -1000.0;
     _hoverDipY = -1000.0;
-    if (!_lastHoverKey.empty()) {
+    if (_dockTargetOpen || _dockAnim > 0.001) {
+        _dockTargetOpen = false;
+        if (!_dockAnimActive) {
+            EnsureAnimLoopStarted();
+            _dockAnimActive = true;
+            SetAnimLoopActive(true);
+        }
+        if (_visualState == IslandVisualState::Expanded && !_isAutoHidden) {
+            double tw = 0, th = 0;
+            GetTargetDimensions(IslandVisualState::Expanded, tw, th);
+            StartSpring(tw, th, GetTargetCornerRadius(IslandVisualState::Expanded), false, false);
+        }
+    }
+    if (!_lastHoverKey.empty() || _lastDockHover) {
         _lastHoverKey.clear();
-        if (!_springActive) Render();
+        _lastDockHover = false;
+        if (!IsAnyAnimActive()) Render();
     }
     if (!_draggingSliderAction.empty()) return;
 
@@ -1093,7 +1498,7 @@ void NotchWindow::OnMouseWheel(int delta, int xPx, int yPx) {
     double dipX = xPx / _screen.scaleX;
     double dipY = yPx / _screen.scaleY;
     double oy = (_settings.displayMode == NotchDisplayMode::FloatingPill ? _settings.pillTopMargin : 0.0);
-    bool inDockOrHeader = (dipY < oy + 32.0) || (dipY > oy + _animH - 34.0);
+    bool inDockOrHeader = (dipY < oy + 30.0) || (dipY > oy + _settings.expandedHeight - 22.0);
 
     const std::string& tab = CurrentTabKey();
     float stepPx = (delta > 0 ? -24.0f : 24.0f);
@@ -1144,13 +1549,20 @@ void NotchWindow::OnMouseWheel(int delta, int xPx, int yPx) {
             Render();
             return;
         }
+        if (tab == "TabDevices" && !_deviceList.empty()) {
+            size_t devCount = _deviceList.size();
+            bool canScroll = (_settings.devicesViewStyle == "AutoGrid") ? (devCount > 8) : (devCount > 3);
+            if (canScroll) {
+                _devicesScrollOffset = std::max(0.0f, _devicesScrollOffset + stepPx);
+                Render();
+                return;
+            }
+        }
     }
 
     int n = static_cast<int>(_visibleTabs.size());
-    _currentTabIdx = delta < 0 ? (_currentTabIdx + 1) % n : (_currentTabIdx - 1 + n) % n;
-    SyncHardwareDemandMode();
-    SyncPopupEditors(false);
-    Render();
+    int nextIdx = delta < 0 ? (_currentTabIdx + 1) % n : (_currentTabIdx - 1 + n) % n;
+    SwitchToTabIndex(nextIdx, delta < 0 ? 1 : -1);
 }
 
 void NotchWindow::OnDropFiles(HDROP hDrop) {
@@ -1194,7 +1606,7 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     switch (msg) {
         case kWmMediaChanged: {
             _mediaState = _media.CurrentState();
-            _cachedArtBitmap = nullptr; // invalidate when art signature changes below
+            bool trackChanged = false;
             if (!_mediaState.hasSession) {
                 _lastMediaTrackKey.clear();
                 _lyricsResult = {};
@@ -1210,7 +1622,9 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 }
                 std::string key = LyricsService::BuildTrackKey(_mediaState.title, _mediaState.artist);
                 if (key != _lastMediaTrackKey) {
+                    bool hadTrackBefore = !_lastMediaTrackKey.empty();
                     _lastMediaTrackKey = key;
+                    trackChanged = hadTrackBefore && !key.empty();
                     _lyricsResult = {};
                     _lyricsScrollOffset = 0.0f;
                     _lyricsManualScroll = false;
@@ -1220,6 +1634,12 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         _lyrics.RequestLyrics(_mediaState.title, _mediaState.artist, _mediaState.albumTitle,
                                               _mediaState.durationSec, _settings.enableAsianLyricsSources);
                     }
+                    if (hadTrackBefore && !key.empty() && _mediaState.isPlaying &&
+                        _isAutoHidden && !_isAutoHideFullscreen &&
+                        _settings.enableMediaModule && _settings.showMediaInCollapsedPill) {
+                        _trackPeekUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(3200);
+                        SetAutoHidden(false, false, false);
+                    }
                 }
             }
             if (_visualState == IslandVisualState::Collapsed && !_isAutoHidden) {
@@ -1227,6 +1647,9 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 GetTargetDimensions(IslandVisualState::Collapsed, w, h);
                 if (std::abs(w - _targetW) > 1.5 || std::abs(h - _targetH) > 1.5) {
                     StartSpring(w, h, GetTargetCornerRadius(IslandVisualState::Collapsed), false);
+                }
+                if (trackChanged) {
+                    TriggerBubblePulse(44.0, 18.0, 2.5);
                 }
             }
             SyncAnimatedTimers();
@@ -1282,11 +1705,15 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         _hasQueuedPeekNotif = true;
                         return 0;
                     }
+                    bool wasNotifPeek = (_visualState == IslandVisualState::NotificationPeek);
                     _peekNotif = *item;
                     _hasPeekNotif = true;
                     _peekTimeoutPaused = false;
                     SetAutoHidden(false, _isAutoHideFullscreen, true);
                     TransitionToState(IslandVisualState::NotificationPeek);
+                    if (wasNotifPeek) {
+                        TriggerBubblePulse(56.0, 24.0, 3.0);
+                    }
                     SetTimer(hwnd, kTimerNotifPeekTimeout, std::max(1500, _settings.notificationPopupDurationMs), nullptr);
                 }
             }
@@ -1296,46 +1723,153 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case kWmOsdEvent: {
             std::unique_ptr<SystemOsdEvent> evt(reinterpret_cast<SystemOsdEvent*>(lParam));
             if (evt && _settings.enableSystemOsd && _visualState != IslandVisualState::Expanded) {
+                bool wasOsdPeek = (_visualState == IslandVisualState::SystemOsdPeek);
                 _activeOsd = *evt;
                 _hasActiveOsd = true;
                 _peekTimeoutPaused = false;
                 SetAutoHidden(false, _isAutoHideFullscreen, true);
                 TransitionToState(IslandVisualState::SystemOsdPeek);
+                if (wasOsdPeek) {
+                    TriggerBubblePulse(50.0, 20.0, 2.8);
+                }
                 SetTimer(hwnd, kTimerOsdPeekTimeout, 1800, nullptr);
             }
             return 0;
         }
 
-        case WM_POWERBROADCAST:
-            _osd.HandlePowerBroadcast(wParam);
+        case kWmDevicesUpdated:
+            _deviceList = _devices.LatestDevices();
+            _laptopBatt = _devices.LaptopBattery();
+            if (!_isAutoHidden && (_visualState == IslandVisualState::Collapsed || _visualState == IslandVisualState::Expanded)) {
+                Render();
+            }
+            return 0;
+
+        case kWmDeviceOsd: {
+            std::unique_ptr<DeviceConnectEvent> devEvt(reinterpret_cast<DeviceConnectEvent*>(lParam));
+            if (devEvt && _settings.enableSystemOsd && _visualState != IslandVisualState::Expanded) {
+                bool suppressFs = _isAutoHideFullscreen && !_settings.showNotificationsInFullscreen;
+                if (!suppressFs) {
+                    SystemOsdEvent osdEvt;
+                    osdEvt.kind = SystemOsdKind::DeviceBattery;
+                    osdEvt.label = devEvt->deviceName;
+                    if (devEvt->isLowBatteryAlert) {
+                        osdEvt.valueText = "Baterai Lemah";
+                    } else if (devEvt->transport == DeviceTransport::Bluetooth) {
+                        osdEvt.valueText = "Terhubung \xE2\x80\xA2 Bluetooth";
+                    } else if (devEvt->transport == DeviceTransport::Dongle24G) {
+                        osdEvt.valueText = "Terhubung \xE2\x80\xA2 2.4 GHz";
+                    } else if (devEvt->transport == DeviceTransport::XInput) {
+                        osdEvt.valueText = "Terhubung \xE2\x80\xA2 Controller";
+                    } else {
+                        osdEvt.valueText = "Perangkat Terhubung";
+                    }
+                    osdEvt.percent = devEvt->batteryPercent;
+                    osdEvt.isActive = !devEvt->isLowBatteryAlert;
+                    osdEvt.isInteractiveSlider = false;
+                    osdEvt.deviceCategory = static_cast<int>(devEvt->category);
+                    osdEvt.isCharging = devEvt->isCharging;
+
+                    _activeOsd = std::move(osdEvt);
+                    _hasActiveOsd = true;
+                    _peekTimeoutPaused = false;
+                    SetAutoHidden(false, _isAutoHideFullscreen, true);
+                    TransitionToState(IslandVisualState::SystemOsdPeek);
+                    SetTimer(hwnd, kTimerOsdPeekTimeout, 2600, nullptr);
+                }
+            }
+            return 0;
+        }
+
+        case WM_DEVICECHANGE:
+            if (wParam == DBT_DEVNODES_CHANGED || wParam == DBT_DEVICEARRIVAL || wParam == DBT_DEVICEREMOVECOMPLETE) {
+                _devices.TriggerImmediateScan(true);
+            }
             return TRUE;
 
+        case WM_POWERBROADCAST:
+            _osd.HandlePowerBroadcast(wParam);
+            if (wParam == PBT_APMPOWERSTATUSCHANGE) {
+                _laptopBatt = DeviceBatteryService::ReadLaptopBatterySync();
+                _devices.TriggerImmediateScan(false);
+                if (!_isAutoHidden) Render();
+            }
+            return TRUE;
+
+        case kWmAnimTick:
+            _animTickPending.store(false);
+            StepAnimationTick();
+            return 0;
+
         case WM_TIMER:
-            if (wParam == kTimerSpring) StepSpringTick();
-            else if (wParam == kTimerVisibility) EvaluateAutoVisibility();
+            if (wParam == kTimerVisibility) {
+                EvaluateAutoVisibility();
+                UpdateIdleMascotState();
+                SYSTEMTIME stNow{};
+                GetLocalTime(&stNow);
+                if (stNow.wMinute != _lastClockMinute) {
+                    _lastClockMinute = stNow.wMinute;
+                    if (!_isAutoHidden && !_springActive &&
+                        (_visualState == IslandVisualState::Collapsed || _visualState == IslandVisualState::Expanded)) {
+                        Render();
+                    }
+                }
+            }
             else if (wParam == kTimerCollapseDelay) {
                 KillTimer(hwnd, kTimerCollapseDelay);
                 if (!_isPinned && !_isMouseOver && !IsEditingText() && _visualState == IslandVisualState::Expanded) {
                     TransitionToState(IslandVisualState::Collapsed);
                 }
             } else if (wParam == kTimerMascot) {
-                if ((!_isAutoHidden && _visualState == IslandVisualState::Collapsed) ||
+                if ((!_isAutoHidden && _visualState == IslandVisualState::Collapsed && _idleMascotAnim > 0.5) ||
                     (_isAutoHidden && _isUsingCurvedLens)) {
                     ++_mascotTick;
-                    _blinkStep = 1;
-                    SetTimer(hwnd, kTimerBlinkAnim, 45, nullptr);
+                    if (_mascotSleepy && !_isAutoHidden) {
+                        Render();
+                    } else {
+                        if (_settings.enableNotificationsModule && _notif.UnreadCount() > 0 && (_mascotTick % 3 == 1)) {
+                            _eyeTargetShiftX = 4.2f;
+                            _eyeTargetShiftY = 0.0f;
+                        } else {
+                            static const float kLookX[5] = { 0.0f, 3.8f, -3.6f, 1.2f, 0.0f };
+                            static const float kLookY[5] = { 0.0f, -0.4f, -0.3f, -1.2f, 0.0f };
+                            int lk = _mascotTick % 5;
+                            _eyeTargetShiftX = kLookX[lk];
+                            _eyeTargetShiftY = kLookY[lk];
+                        }
+                        EnsureAnimLoopStarted();
+                        _eyeLookAnimActive = true;
+                        SetAnimLoopActive(true);
+
+                        _mascotHappy = (_laptopBatt.isCharging && !_isAutoHidden && (_mascotTick % 4 == 2));
+                        _blinkStep = 1;
+                        _mascotDoubleBlink = (_mascotTick % 5 == 0);
+                        SetTimer(hwnd, kTimerBlinkAnim, 28, nullptr);
+                    }
                 }
             } else if (wParam == kTimerBlinkAnim) {
-                if (_blinkStep == 1) _eyeScaleY = 0.15f;
-                else if (_blinkStep == 2) { _eyeScaleY = 1.0f; _eyeShiftX = (_mascotTick % 4 == 0) ? 1.8f : ((_mascotTick % 4 == 2) ? -1.4f : 0.0f); }
-                else if (_blinkStep == 3) { _eyeScaleY = 1.0f; _eyeShiftX = (_mascotTick % 4 == 0) ? 1.8f : ((_mascotTick % 4 == 2) ? -1.4f : 0.0f); }
-                else {
-                    _eyeScaleY = 1.0f;
-                    _eyeShiftX = 0.0f;
-                    KillTimer(hwnd, kTimerBlinkAnim);
+                switch (_blinkStep) {
+                    case 1: _eyeScaleY = 0.52f; break;
+                    case 2: _eyeScaleY = 0.12f; break;
+                    case 3: _eyeScaleY = 0.14f; break;
+                    case 4: _eyeScaleY = 0.62f; break;
+                    case 5:
+                        _eyeScaleY = 1.0f;
+                        if (_mascotDoubleBlink) {
+                            _mascotDoubleBlink = false;
+                            _blinkStep = 0;
+                        }
+                        break;
+                    default:
+                        _eyeScaleY = 1.0f;
+                        _mascotHappy = false;
+                        KillTimer(hwnd, kTimerBlinkAnim);
+                        break;
                 }
                 ++_blinkStep;
-                Render();
+                if (!IsAnyAnimActive()) {
+                    Render();
+                }
             } else if (wParam == kTimerTrimMem) {
                 KillTimer(hwnd, kTimerTrimMem);
                 Win32Helper::TrimProcessWorkingSet();
@@ -1382,7 +1916,6 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             } else if (wParam == kTimerNotesAutoSave) {
                 KillTimer(hwnd, kTimerNotesAutoSave);
                 if (_notesDirty) {
-                    _notesData.updatedAt = TodoService::NowIso8601();
                     NotesService::Save(_notesData);
                     _notesDirty = false;
                     _notesStatusMsg = "Tersimpan otomatis";

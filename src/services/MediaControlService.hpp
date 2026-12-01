@@ -1,8 +1,12 @@
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 #include <cstdint>
-#include <functional>
-#include <mutex>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -19,18 +23,17 @@ struct NotchMediaState {
     double durationSec = 0.0;
     int64_t positionUpdatedQpc = 0;
 
-    // Decoded 128x128 (or scaled) premultiplied BGRA bitmap pixels
+    // Decoded 128x128 (or scaled) premultiplied BGRA bitmap pixels shared without deep copy
     int artWidth = 0;
     int artHeight = 0;
-    std::vector<uint8_t> artBgra;
+    uint64_t artVersion = 0;
+    std::shared_ptr<const std::vector<uint8_t>> artBgra;
 
     double GetEstimatedPositionSec() const;
 };
 
 class MediaControlService {
 public:
-    std::function<void()> onStateChanged;
-
     MediaControlService() = default;
     ~MediaControlService();
 
@@ -49,7 +52,7 @@ public:
 
 private:
     struct Impl;
-    Impl* _impl = nullptr;
+    std::shared_ptr<Impl> _impl;
 };
 
 } // namespace pn

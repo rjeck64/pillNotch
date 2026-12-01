@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -17,10 +18,18 @@ enum class NotchVisibilityMode {
     AlwaysVisible = 3
 };
 
+enum class MonitorPlacementMode {
+    SelectedMonitor = 0,
+    FollowCursor = 1,
+    FollowActiveWindow = 2
+};
+
 struct NotchSettings {
-    int configVersion = 10;
+    int configVersion = 13;
     NotchDisplayMode displayMode = NotchDisplayMode::AttachedNotch;
     NotchVisibilityMode visibilityMode = NotchVisibilityMode::SmartAutoHide;
+    MonitorPlacementMode monitorMode = MonitorPlacementMode::SelectedMonitor;
+    std::string targetMonitorName;
     bool keepMiniOnMediaOrTimer = true;
     bool showAutoHideTopLine = true;
     int autoHideIdleDelayMs = 1800;
@@ -31,25 +40,27 @@ struct NotchSettings {
     std::vector<std::string> autoHideForceApps;
     std::string globalHotkeyPreset = "CtrlAltN";
 
-    double collapsedWidth = 150.0;
-    double collapsedHeight = 30.0;
-    double expandedWidth = 420.0;
-    double expandedHeight = 140.0;
+    double collapsedWidth = 156.0;
+    double collapsedHeight = 31.0;
+    double expandedWidth = 468.0;
+    double expandedHeight = 164.0;
     double pillTopMargin = 4.0;
 
-    int expandDurationMs = 260;
-    int collapseDurationMs = 220;
+    int expandDurationMs = 240;
+    int collapseDurationMs = 200;
     int hoverCollapseDelayMs = 250;
     bool startPinned = false;
-    bool autoStartWithWindows = false;
 
-    std::string themeName = "Nusa Obsidian";
+    std::string themeName = "Obsidian Blue";
     std::string backgroundHex = "#FF000000";
     std::string accentHex = "#60A5FA";
 
     bool showMediaInCollapsedPill = true;
     bool enableMediaModule = true;
     bool enableAsianLyricsSources = true;
+    bool enableDevicesModule = true;
+    bool showDeviceConnectOsd = true;
+    bool showLowBatteryAlert = true;
     bool enableMonitorModule = true;
     int monitorIntervalMs = 1500;
 
@@ -74,6 +85,7 @@ struct NotchSettings {
     bool showPowerOsd = true;
 
     std::string musicViewStyle = "SplitLyrics";
+    std::string devicesViewStyle = "AutoGrid";
     std::string notificationViewStyle = "Frameless";
     std::string todoViewStyle = "Frameless";
     std::string notesViewStyle = "Minimal";
@@ -88,6 +100,7 @@ struct NotchSettings {
 
     static std::wstring SettingsDirectory();
     static std::wstring SettingsFilePath();
+    static void EnsureSettingsDirectory();
 
     static NotchSettings Load();
     void Save() const;

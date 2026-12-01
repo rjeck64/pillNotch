@@ -35,15 +35,13 @@ public:
     NotificationListenerService(const NotificationListenerService&) = delete;
     NotificationListenerService& operator=(const NotificationListenerService&) = delete;
 
-    void Initialize(HWND notifyHwnd, UINT msgListChanged, UINT msgPopup);
+    void Initialize(HWND notifyHwnd, UINT msgListChanged, UINT msgPopup, bool initialEnabled = true);
     void Shutdown();
 
     void SetEnabled(bool enabled);
     std::vector<NotificationItem> Notifications() const;
     int UnreadCount() const;
     bool IsSupported() const;
-    bool IsActionCenterSynced() const;
-    std::string StatusText() const;
 
     void Dismiss(const std::string& id);
     void ClearAll();

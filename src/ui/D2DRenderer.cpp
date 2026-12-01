@@ -1,4 +1,5 @@
 #include "ui/D2DRenderer.hpp"
+#include "ui/VectorIcons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,9 +19,6 @@ bool D2DRenderer::Initialize() {
     if (FAILED(hr)) return false;
 
     hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(_dwriteFactory.put()));
-    if (FAILED(hr)) return false;
-
-    hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(_wicFactory.put()));
     if (FAILED(hr)) return false;
 
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
@@ -53,10 +51,35 @@ void D2DRenderer::Shutdown() {
     _dibBits = nullptr;
     _pixelWidth = 0;
     _pixelHeight = 0;
+    _dcBound = false;
+    _lastBoundDpi = 0.0;
+    ReleaseVectorIconCache(_dcTarget.get(), _d2dFactory.get());
+    for (auto& b : _brushSlots) {
+        b = nullptr;
+    }
     _dcTarget = nullptr;
     _wicFactory = nullptr;
     _dwriteFactory = nullptr;
     _d2dFactory = nullptr;
+}
+
+IWICImagingFactory* D2DRenderer::EnsureWic() {
+    if (!_wicFactory) {
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(_wicFactory.put()));
+    }
+    return _wicFactory.get();
+}
+
+ID2D1SolidColorBrush* D2DRenderer::SolidBrush(const D2D1_COLOR_F& color, size_t slot) {
+    if (!_dcTarget) return nullptr;
+    slot %= _brushSlots.size();
+    auto& b = _brushSlots[slot];
+    if (!b) {
+        if (FAILED(_dcTarget->CreateSolidColorBrush(color, b.put()))) return nullptr;
+    } else {
+        b->SetColor(color);
+    }
+    return b.get();
 }
 
 bool D2DRenderer::ResizeSurface(int pixelWidth, int pixelHeight, double dpiScale) {
@@ -84,6 +107,7 @@ bool D2DRenderer::ResizeSurface(int pixelWidth, int pixelHeight, double dpiScale
         _dibBitmap = nullptr;
         _dibBits = nullptr;
     }
+    _dcBound = false;
 
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -103,15 +127,21 @@ bool D2DRenderer::ResizeSurface(int pixelWidth, int pixelHeight, double dpiScale
     RECT rc{0, 0, pixelWidth, pixelHeight};
     float dpi = static_cast<float>(96.0 * dpiScale);
     _dcTarget->SetDpi(dpi, dpi);
-    return SUCCEEDED(_dcTarget->BindDC(_memDc, &rc));
+    _dcBound = SUCCEEDED(_dcTarget->BindDC(_memDc, &rc));
+    _lastBoundDpi = dpiScale;
+    return _dcBound;
 }
 
 ID2D1DCRenderTarget* D2DRenderer::BeginDraw(double dpiScale) {
     if (!_dcTarget || !_memDc || !_dibBits) return nullptr;
-    RECT rc{0, 0, _pixelWidth, _pixelHeight};
-    float dpi = static_cast<float>(96.0 * dpiScale);
-    _dcTarget->SetDpi(dpi, dpi);
-    if (FAILED(_dcTarget->BindDC(_memDc, &rc))) return nullptr;
+    if (!_dcBound || std::abs(dpiScale - _lastBoundDpi) > 0.001) {
+        RECT rc{0, 0, _pixelWidth, _pixelHeight};
+        float dpi = static_cast<float>(96.0 * dpiScale);
+        _dcTarget->SetDpi(dpi, dpi);
+        if (FAILED(_dcTarget->BindDC(_memDc, &rc))) return nullptr;
+        _dcBound = true;
+        _lastBoundDpi = dpiScale;
+    }
     _dcTarget->BeginDraw();
     _dcTarget->SetTransform(D2D1::Matrix3x2F::Identity());
     _dcTarget->Clear(D2D1::ColorF(0, 0, 0, 0));
@@ -185,7 +215,8 @@ bool D2DRenderer::BuildNotchContour(
     float rBot,
     float lensRatio,
     winrt::com_ptr<ID2D1PathGeometry>& outFill,
-    winrt::com_ptr<ID2D1PathGeometry>& outRim) {
+    winrt::com_ptr<ID2D1PathGeometry>& outRim,
+    float earWidth) {
     if (!_d2dFactory) return false;
 
     constexpr float k = 0.5522847498f;
@@ -198,6 +229,13 @@ bool D2DRenderer::BuildNotchContour(
     float ySideRight = lerp(h - rB, rT, lensRatio);
     float xBotRight = lerp(w - rB, w * 0.5f, lensRatio);
     float xBotLeft = w - xBotRight;
+
+    bool useEars = (earWidth > 0.5f && rTop < 0.5f && lensRatio < 0.99f && ySideRight > 0.5f);
+    float ew = useEars ? earWidth * (1.0f - lensRatio) : 0.0f;
+    float eh = useEars ? std::min(ew * 0.92f, std::max(0.25f, ySideRight - 0.25f)) : 0.0f;
+    if (ew <= 0.2f || eh <= 0.2f) {
+        useEars = false;
+    }
 
     D2D1_POINT_2F brCp1 = pt(
         lerp(w, w - (w * 0.16f), lensRatio),
@@ -212,26 +250,45 @@ bool D2DRenderer::BuildNotchContour(
     winrt::com_ptr<ID2D1GeometrySink> sink;
     if (FAILED(outFill->Open(sink.put()))) return false;
 
-    sink->BeginFigure(pt(rT, 0.0f), D2D1_FIGURE_BEGIN_FILLED);
-    sink->AddLine(pt(w - rT, 0.0f));
-    if (rT > 0.1f) {
-        sink->AddBezier(D2D1::BezierSegment(pt(w - rT + rT * k, 0.0f), pt(w, rT - rT * k), pt(w, rT)));
+    if (useEars) {
+        sink->BeginFigure(pt(-ew, 0.0f), D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(pt(w + ew, 0.0f));
+        sink->AddBezier(D2D1::BezierSegment(pt(w + ew * 0.36f, 0.0f), pt(w, eh * 0.36f), pt(w, eh)));
+        if (ySideRight > eh + 0.05f) {
+            sink->AddLine(pt(w, ySideRight));
+        }
+        sink->AddBezier(D2D1::BezierSegment(brCp1, brCp2, pt(xBotRight, h)));
+        if (xBotRight > xBotLeft + 0.1f) {
+            sink->AddLine(pt(xBotLeft, h));
+        }
+        sink->AddBezier(D2D1::BezierSegment(blCp1, blCp2, pt(0.0f, ySideRight)));
+        if (ySideRight > eh + 0.05f) {
+            sink->AddLine(pt(0.0f, eh));
+        }
+        sink->AddBezier(D2D1::BezierSegment(pt(0.0f, eh * 0.36f), pt(-ew * 0.36f, 0.0f), pt(-ew, 0.0f)));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    } else {
+        sink->BeginFigure(pt(rT, 0.0f), D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(pt(w - rT, 0.0f));
+        if (rT > 0.1f) {
+            sink->AddBezier(D2D1::BezierSegment(pt(w - rT + rT * k, 0.0f), pt(w, rT - rT * k), pt(w, rT)));
+        }
+        if (ySideRight > rT + 0.05f) {
+            sink->AddLine(pt(w, ySideRight));
+        }
+        sink->AddBezier(D2D1::BezierSegment(brCp1, brCp2, pt(xBotRight, h)));
+        if (xBotRight > xBotLeft + 0.1f) {
+            sink->AddLine(pt(xBotLeft, h));
+        }
+        sink->AddBezier(D2D1::BezierSegment(blCp1, blCp2, pt(0.0f, ySideRight)));
+        if (ySideRight > rT + 0.05f) {
+            sink->AddLine(pt(0.0f, rT));
+        }
+        if (rT > 0.1f) {
+            sink->AddBezier(D2D1::BezierSegment(pt(0.0f, rT - rT * k), pt(rT - rT * k, 0.0f), pt(rT, 0.0f)));
+        }
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     }
-    if (ySideRight > rT + 0.05f) {
-        sink->AddLine(pt(w, ySideRight));
-    }
-    sink->AddBezier(D2D1::BezierSegment(brCp1, brCp2, pt(xBotRight, h)));
-    if (xBotRight > xBotLeft + 0.1f) {
-        sink->AddLine(pt(xBotLeft, h));
-    }
-    sink->AddBezier(D2D1::BezierSegment(blCp1, blCp2, pt(0.0f, ySideRight)));
-    if (ySideRight > rT + 0.05f) {
-        sink->AddLine(pt(0.0f, rT));
-    }
-    if (rT > 0.1f) {
-        sink->AddBezier(D2D1::BezierSegment(pt(0.0f, rT - rT * k), pt(rT - rT * k, 0.0f), pt(rT, 0.0f)));
-    }
-    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     sink->Close();
 
     outRim = nullptr;
@@ -274,12 +331,14 @@ winrt::com_ptr<ID2D1Bitmap> D2DRenderer::CreateBitmapFromBgra(int width, int hei
 }
 
 winrt::com_ptr<ID2D1Bitmap> D2DRenderer::CreateBitmapFromHIcon(HICON hIcon) {
-    if (!_dcTarget || !_wicFactory || !hIcon) return nullptr;
+    if (!_dcTarget || !hIcon) return nullptr;
+    auto* wic = EnsureWic();
+    if (!wic) return nullptr;
     winrt::com_ptr<IWICBitmap> wicBmp;
-    if (FAILED(_wicFactory->CreateBitmapFromHICON(hIcon, wicBmp.put())) || !wicBmp) return nullptr;
+    if (FAILED(wic->CreateBitmapFromHICON(hIcon, wicBmp.put())) || !wicBmp) return nullptr;
 
     winrt::com_ptr<IWICFormatConverter> conv;
-    if (FAILED(_wicFactory->CreateFormatConverter(conv.put())) || !conv) return nullptr;
+    if (FAILED(wic->CreateFormatConverter(conv.put())) || !conv) return nullptr;
     if (FAILED(conv->Initialize(wicBmp.get(), GUID_WICPixelFormat32bppPBGRA,
                                 WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
         return nullptr;

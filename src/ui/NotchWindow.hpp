@@ -7,6 +7,7 @@
 #include <shellapi.h>
 
 #include "config/NotchSettings.hpp"
+#include "services/DeviceBatteryService.hpp"
 #include "services/HardwareMonitorService.hpp"
 #include "services/LyricsService.hpp"
 #include "services/MediaControlService.hpp"
@@ -17,9 +18,13 @@
 #include "ui/D2DRenderer.hpp"
 #include "ui/OwnedTextPopup.hpp"
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -77,15 +82,25 @@ private:
     LRESULT WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     void UpdateWindowPlacementAndSurface();
+    void ComputeFullWindowDims(double& outW, double& outH) const;
+    bool EnsureSurfaceForTarget(double targetW, double targetH);
+    void TryShrinkSurfaceToCompact();
+    ScreenBounds ResolveTargetScreenBounds() const;
     void GetTargetDimensions(IslandVisualState state, double& outW, double& outH) const;
     double GetTargetCornerRadius(IslandVisualState state) const;
     void TransitionToState(IslandVisualState targetState, bool animate = true);
-    void StartSpring(double w, double h, double r, bool isExpanding);
+    void StartSpring(double w, double h, double r, bool isExpanding, bool hidePopupsOnShrink = true);
+    void TriggerBubblePulse(double dvW, double dvH, double dvR = 0.0);
     void StopSpring();
-    void StepSpringTick();
+    bool IsAnyAnimActive() const;
+    void EnsureAnimLoopStarted();
+    void SetAnimLoopActive(bool active);
+    void StepAnimationTick();
+    bool ComputeDockHover(double dipX, double dipY) const;
 
     void Render();
     void EvaluateAutoVisibility();
+    void UpdateIdleMascotState();
     void SetAutoHidden(bool hidden, bool isFullscreen = false, bool deferStateTransition = false);
     bool ComputeAutoVisibilityDecision(const WindowObstructionState& obs, std::chrono::steady_clock::time_point now, bool cursorInNotch) const;
     void ScheduleWorkingSetTrim(int delayMs);
@@ -107,9 +122,13 @@ private:
 
     // Implemented in NotchTabs.cpp
     const std::string& CurrentTabKey() const;
+    void SwitchToTabIndex(int newIdx, int directionHint = 0);
     void SwitchToTabKey(const std::string& key);
     void SyncHardwareDemandMode();
     void SyncAnimatedTimers();
+    void EnsureNotesPopup();
+    void EnsureFindPopup();
+    void EnsureInlinePopup();
     void SyncPopupEditors(bool forceHide = false);
     void OpenInlinePopup(InlinePopupKind kind, const std::string& initialText, const std::string& targetId,
                          float dipX, float dipY, float dipW, float dipH);
@@ -132,7 +151,6 @@ private:
 
     winrt::com_ptr<ID2D1Bitmap> EnsureMediaArtBitmap();
     winrt::com_ptr<ID2D1Bitmap> EnsureFileIconBitmap(const std::string& pathUtf8);
-    std::string FormatFileMetadataSummary(const std::string& pathUtf8);
     double MeasureTextWidthDip(const std::string& utf8, IDWriteTextFormat* fmt, double maxW = 600.0) const;
     std::string GetCollapsedMediaBannerText(bool& outIsSyncedLyric) const;
     bool ShouldShowMediaInCollapsedPill() const;
@@ -168,8 +186,10 @@ private:
     MediaControlService _media;
     LyricsService _lyrics;
     HardwareMonitorService _hw;
+    DeviceBatteryService _devices;
     NotificationListenerService _notif;
     SystemOsdService _osd;
+    HDEVNOTIFY _devNotifyHid = nullptr;
 
     // Animation & Island State
     IslandVisualState _visualState = IslandVisualState::Collapsed;
@@ -194,20 +214,53 @@ private:
     double _targetR = 14.0;
     bool _springActive = false;
     bool _springIsExpanding = false;
+    double _dockAnim = 0.0;
+    double _dockAnimVel = 0.0;
+    bool _dockTargetOpen = false;
+    bool _dockAnimActive = false;
+    std::thread _animThread;
+    std::mutex _animMutex;
+    std::condition_variable _animCv;
+    bool _animStop = false;
+    std::atomic<bool> _animRunning{false};
+    std::atomic<bool> _animTickPending{false};
     LARGE_INTEGER _lastSpringTicks{};
     LARGE_INTEGER _qpcFreq{};
 
     std::vector<std::string> _visibleTabs;
     int _currentTabIdx = 0;
+    std::string _prevTabKey;
+    int _prevTabIdx = -1;
+    int _tabTransitionDir = 0;
+    double _tabAnim = 1.0;
+    double _tabAnimVel = 0.0;
+    bool _tabAnimActive = false;
 
     // Mascot & Marquee / Equalizer
     int _mascotTick = 0;
     float _eyeScaleY = 1.0f;
     float _eyeShiftX = 0.0f;
+    float _eyeShiftY = 0.0f;
+    float _eyeTargetShiftX = 0.0f;
+    float _eyeTargetShiftY = 0.0f;
     int _blinkStep = 0;
+    bool _mascotDoubleBlink = false;
+    bool _mascotSleepy = false;
+    bool _mascotHappy = false;
+    double _idleMascotAnim = 0.0;
+    double _idleMascotVel = 0.0;
+    double _idleMascotTarget = 0.0;
+    bool _idleMascotAnimActive = false;
+    bool _eyeLookAnimActive = false;
     int _eqTick = 0;
     bool _eqTimerActive = false;
     bool _playbackTickActive = false;
+    int _lastClockMinute = -1;
+    mutable int _cachedStatusMinute = -1;
+    mutable std::wstring _cachedStatusDate;
+    mutable std::wstring _cachedStatusTime;
+    mutable float _cachedStatusDateW = 0.0f;
+    mutable float _cachedStatusTimeW = 0.0f;
 
     // Visibility debounce timers
     mutable std::chrono::steady_clock::time_point _idleSince{};
@@ -215,6 +268,8 @@ private:
     mutable std::chrono::steady_clock::time_point _topBarDodgeExitSince{};
     std::chrono::steady_clock::time_point _topEdgeHoldUntil{};
     std::chrono::steady_clock::time_point _fullscreenTopDwellStart{};
+    std::chrono::steady_clock::time_point _autoHideTopDwellStart{};
+    std::chrono::steady_clock::time_point _trackPeekUntil{};
 
     // Peek States (with collision queue so OSD and Notifications never drop each other)
     bool _hasPeekNotif = false;
@@ -232,6 +287,7 @@ private:
     double _hoverDipX = -1000.0;
     double _hoverDipY = -1000.0;
     std::string _lastHoverKey;
+    bool _lastDockHover = false;
     bool _musicUserPinnedLyrics = false;
     bool _musicUserHidLyrics = false;
 
@@ -241,8 +297,22 @@ private:
     std::string _lastMediaTrackKey;
     std::chrono::steady_clock::time_point _lastMediaActiveTime{};
     bool _collapsedMediaTimedOut = true;
-    std::vector<uint8_t> _cachedArtSig;
+    uint64_t _cachedArtVersion = 0;
     winrt::com_ptr<ID2D1Bitmap> _cachedArtBitmap;
+
+    uint32_t _cachedBgArgb = 0xFF000000u;
+    uint32_t _cachedAccentArgb = 0xFF60A5FAu;
+    winrt::com_ptr<ID2D1PathGeometry> _cachedFillGeom;
+    winrt::com_ptr<ID2D1PathGeometry> _cachedRimGeom;
+    float _cachedContourOx = -1.0f;
+    float _cachedContourOy = -1.0f;
+    float _cachedContourW = -1.0f;
+    float _cachedContourH = -1.0f;
+    float _cachedContourTopR = -1.0f;
+    float _cachedContourBotR = -1.0f;
+    float _cachedContourLens = -1.0f;
+    float _cachedContourEarW = -1.0f;
+
     float _lyricsScrollOffset = 0.0f;
     bool _lyricsManualScroll = false;
     mutable std::string _collapsedBannerCacheKey;
@@ -271,7 +341,6 @@ private:
     std::vector<std::string> _shelfPaths;
     float _shelfScrollOffset = 0.0f;
     std::unordered_map<std::string, winrt::com_ptr<ID2D1Bitmap>> _fileIconCache;
-    std::unordered_map<std::string, std::string> _fileMetaCache;
 
     // Notes State
     NotesData _notesData{};
@@ -290,7 +359,11 @@ private:
     std::vector<double> _gpuHistory;
     std::vector<double> _netHistory;
     float _sysScrollOffset = 0.0f;
-    bool _sysShowProcesses = false;
+
+    // Connected Devices & Battery State
+    DeviceBatteryInfo _laptopBatt{};
+    std::vector<DeviceBatteryInfo> _deviceList;
+    float _devicesScrollOffset = 0.0f;
 
     // Owned Popups for Real Keyboard Text Entry inside Layered Window
     OwnedTextPopup _notesPopup;

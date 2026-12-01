@@ -14,8 +14,7 @@ namespace pn {
 
 enum class HardwareDemandMode {
     Paused = 0,
-    BasicMetrics = 1,
-    FullMetrics = 2
+    FullMetrics = 1
 };
 
 struct ProcessUsageItem {
@@ -68,7 +67,6 @@ public:
 
 private:
     struct GpuAdapterState {
-        std::string name;
         uint32_t luidLow = 0;
         int32_t luidHigh = 0;
         uint32_t nodeCount = 0;
@@ -78,6 +76,7 @@ private:
     void WorkerLoop();
     void InitializeLightCounters();
     void EnsureNativeGpuInitialized();
+    void ResetBaselinesOnPause();
     void CleanupGpuCounters();
     void SampleAndPublish(HardwareDemandMode mode);
 

@@ -57,6 +57,7 @@ TrayService::~TrayService() {
 }
 
 bool TrayService::Initialize(HINSTANCE hInstance) {
+    if (_hwnd) return true;
     _icon = CreatePillTrayIconHandle();
     _taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
 
@@ -67,7 +68,9 @@ bool TrayService::Initialize(HINSTANCE hInstance) {
     wc.lpszClassName = L"PillNotchTraySinkClass";
     RegisterClassExW(&wc);
 
-    _hwnd = CreateWindowExW(0, L"PillNotchTraySinkClass", L"PillNotchTraySink", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, hInstance, this);
+    // Top-level hidden message sink (HWND_MESSAGE never receives TaskbarCreated broadcasts)
+    _hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"PillNotchTraySinkClass", L"PillNotchTraySink",
+                            WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, hInstance, this);
     if (!_hwnd) return false;
 
     AddOrRefreshIcon();
@@ -224,7 +227,8 @@ HICON TrayService::CreatePillTrayIconHandle() {
     if (!hbmColor || !bitsPtr) return nullptr;
 
     memcpy(bitsPtr, pixels.data(), pixels.size() * sizeof(uint32_t));
-    HBITMAP hbmMask = CreateBitmap(size, size, 1, 1, nullptr);
+    BYTE maskBits[size * (size / 8)]{};
+    HBITMAP hbmMask = CreateBitmap(size, size, 1, 1, maskBits);
 
     ICONINFO ii{};
     ii.fIcon = TRUE;

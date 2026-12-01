@@ -2,16 +2,16 @@
 
 #include <atomic>
 #include <cstdint>
-#include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <winhttp.h>
 
 namespace pn {
 
@@ -93,42 +93,35 @@ private:
     static std::vector<LyricLine> ParsePlainText(const std::string& plain);
     static bool HasMeaningfulLines(const std::vector<LyricLine>& lines);
 
-    static bool HttpGet(const std::string& url, const std::string& extraHeaders, std::string& outBody,
+    static bool HttpGet(HINTERNET hSession, const std::string& url, const std::string& extraHeaders, std::string& outBody,
                         const std::atomic<uint64_t>& activeGen, uint64_t myGen);
-    static bool HttpPostForm(const std::string& url, const std::string& formBody, const std::string& extraHeaders,
+    static bool HttpPostForm(HINTERNET hSession, const std::string& url, const std::string& formBody, const std::string& extraHeaders,
                              std::string& outBody, const std::atomic<uint64_t>& activeGen, uint64_t myGen);
 
-    static bool TryFetchLrcLib(const std::string& rawTitle, const std::string& rawArtist, const std::string& rawAlbum,
+    static bool TryFetchLrcLib(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist, const std::string& rawAlbum,
                                const std::vector<TrackQuery>& queries, double durationSec,
                                const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
-    static bool TryFetchSimpMusic(const std::string& rawTitle, const std::string& rawArtist,
+    static bool TryFetchSimpMusic(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                                   const std::vector<TrackQuery>& queries, double durationSec,
                                   const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
-    static bool TryFetchMegalobiz(const std::string& rawTitle, const std::string& rawArtist,
+    static bool TryFetchMegalobiz(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                                   const std::vector<TrackQuery>& queries, double durationSec,
                                   const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
-    static bool TryFetchKuGou(const std::string& rawTitle, const std::string& rawArtist,
+    static bool TryFetchKuGou(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                               const std::vector<TrackQuery>& queries, double durationSec,
                               const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
-    static bool TryFetchNetEase(const std::string& rawTitle, const std::string& rawArtist,
+    static bool TryFetchNetEase(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                                 const std::vector<TrackQuery>& queries, double durationSec,
                                 const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
-    static bool TryFetchLyrist(const std::string& rawTitle, const std::string& rawArtist,
+    static bool TryFetchLyrist(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                                const std::vector<TrackQuery>& queries,
                                const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
-    static bool TryFetchLyricsOvh(const std::string& rawTitle, const std::string& rawArtist,
+    static bool TryFetchLyricsOvh(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                                   const std::vector<TrackQuery>& queries,
                                   const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
 
-    HWND _notifyHwnd = nullptr;
-    UINT _notifyMsg = 0;
-    std::atomic<uint64_t> _requestGen{0};
-    std::atomic<bool> _shuttingDown{false};
-
-    mutable std::mutex _mutex;
-    LyricsResult _current{};
-    std::vector<LyricsResult> _cache;
-    std::jthread _activeWorker;
+    struct SharedState;
+    std::shared_ptr<SharedState> _state;
 };
 
 } // namespace pn

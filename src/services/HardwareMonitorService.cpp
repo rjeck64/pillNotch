@@ -1,5 +1,6 @@
 #include "services/HardwareMonitorService.hpp"
 #include "core/JsonLite.hpp"
+#include "core/StringUtil.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -53,20 +54,7 @@ std::string ReadCpuBrandNameReg() {
     std::string res;
     if (RegQueryValueExW(key, L"ProcessorNameString", nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS &&
         (type == REG_SZ || type == REG_EXPAND_SZ)) {
-        std::string raw = WideToUtf8(buf);
-        // Collapse repeated whitespace
-        std::string collapsed;
-        bool prevSpace = true;
-        for (char c : raw) {
-            if (c == ' ' || c == '\t') {
-                if (!prevSpace) { collapsed.push_back(' '); prevSpace = true; }
-            } else {
-                collapsed.push_back(c);
-                prevSpace = false;
-            }
-        }
-        if (!collapsed.empty() && collapsed.back() == ' ') collapsed.pop_back();
-        res = std::move(collapsed);
+        res = CollapseWhitespaceAscii(WideToUtf8(buf));
     }
     RegCloseKey(key);
     return res;
@@ -192,7 +180,7 @@ void HardwareMonitorService::WorkerLoop() {
             std::unique_lock<std::mutex> lk(_loopMutex);
             while (!_stopRequested && _demandMode == HardwareDemandMode::Paused) {
                 lk.unlock();
-                CleanupGpuCounters();
+                ResetBaselinesOnPause();
                 lk.lock();
                 if (_stopRequested || _demandMode != HardwareDemandMode::Paused) break;
                 _loopCv.wait(lk);
@@ -270,7 +258,6 @@ void HardwareMonitorService::EnsureNativeGpuInitialized() {
             uint32_t nodes = QueryD3dKmtAdapterNodeCount(desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
             if (nodes > 0) {
                 GpuAdapterState st;
-                st.name = name;
                 st.luidLow = desc.AdapterLuid.LowPart;
                 st.luidHigh = desc.AdapterLuid.HighPart;
                 st.nodeCount = nodes;
@@ -289,8 +276,24 @@ void HardwareMonitorService::EnsureNativeGpuInitialized() {
     _prevGpuQpc = now.QuadPart;
 }
 
+void HardwareMonitorService::ResetBaselinesOnPause() {
+    std::unordered_map<uint32_t, int64_t>{}.swap(_prevProcTicks);
+    _cachedTopCpu.clear();
+    _cachedTopCpu.shrink_to_fit();
+    _cachedTopRam.clear();
+    _cachedTopRam.shrink_to_fit();
+    _hasCpuBaseline = false;
+    _hasNetBaseline = false;
+    _prevProcQpc = 0;
+    _prevGpuQpc = 0;
+    for (auto& adapter : _gpuAdapters) {
+        std::fill(adapter.prevRunningTime.begin(), adapter.prevRunningTime.end(), -1);
+    }
+}
+
 void HardwareMonitorService::CleanupGpuCounters() {
-    _gpuAdapters.clear();
+    ResetBaselinesOnPause();
+    std::vector<GpuAdapterState>{}.swap(_gpuAdapters);
     _gpuInitAttempted = false;
 }
 
@@ -308,7 +311,6 @@ void HardwareMonitorService::SampleAndPublish(HardwareDemandMode mode) {
     ReadMemory(snap.ramPercent, snap.ramUsedGb, snap.ramTotalGb);
     snap.ramPercent = std::clamp(snap.ramPercent, 0.0, 100.0);
 
-    HardwareSnapshot prev = LatestSnapshot();
     if (mode == HardwareDemandMode::FullMetrics) {
         ReadNetworkDetails(snap.downloadBytesPerSec, snap.uploadBytesPerSec, snap.networkAdapterLabel, snap.networkAdapterDetail);
         snap.hasCpuClock = ReadCpuClockGhz(snap.cpuClockGhz);
@@ -320,15 +322,6 @@ void HardwareMonitorService::SampleAndPublish(HardwareDemandMode mode) {
             _lastProcTick = _tickCount;
             UpdateTopProcesses();
         }
-    } else {
-        snap.downloadBytesPerSec = prev.downloadBytesPerSec;
-        snap.uploadBytesPerSec = prev.uploadBytesPerSec;
-        snap.networkAdapterLabel = prev.networkAdapterLabel;
-        snap.networkAdapterDetail = prev.networkAdapterDetail;
-        snap.hasCpuClock = prev.hasCpuClock;
-        snap.cpuClockGhz = prev.cpuClockGhz;
-        snap.cpuName = _cpuName;
-        snap.gpuName = _gpuName;
     }
 
     snap.sessionDownloadBytes = _sessionRxBytes;
@@ -558,16 +551,17 @@ void HardwareMonitorService::UpdateTopProcesses() {
         list.push_back({name, acc.cpuPct, acc.memMb});
     }
 
-    auto byRam = list;
-    std::sort(byRam.begin(), byRam.end(), [](const auto& a, const auto& b) { return a.memoryMb > b.memoryMb; });
-    if (byRam.size() > 3) byRam.resize(3);
-    _cachedTopRam = std::move(byRam);
+    size_t topRamN = std::min<size_t>(3, list.size());
+    std::partial_sort(list.begin(), list.begin() + topRamN, list.end(),
+                      [](const auto& a, const auto& b) { return a.memoryMb > b.memoryMb; });
+    _cachedTopRam.assign(list.begin(), list.begin() + topRamN);
 
     if (elapsedTicks > 0.0) {
-        std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.cpuPercent > b.cpuPercent; });
-        if (list.size() > 3) list.resize(3);
-        for (auto& p : list) p.cpuPercent = std::clamp(p.cpuPercent, 0.0, 100.0);
-        _cachedTopCpu = std::move(list);
+        size_t topCpuN = std::min<size_t>(3, list.size());
+        std::partial_sort(list.begin(), list.begin() + topCpuN, list.end(),
+                          [](const auto& a, const auto& b) { return a.cpuPercent > b.cpuPercent; });
+        _cachedTopCpu.assign(list.begin(), list.begin() + topCpuN);
+        for (auto& p : _cachedTopCpu) p.cpuPercent = std::clamp(p.cpuPercent, 0.0, 100.0);
     }
 }
 

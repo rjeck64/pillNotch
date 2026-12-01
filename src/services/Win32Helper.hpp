@@ -19,13 +19,21 @@ struct ScreenBounds {
     double scaleY = 1.0;
 };
 
+struct MonitorInfoEx {
+    std::string deviceName;
+    int index = 1;
+    bool isPrimary = false;
+    ScreenBounds bounds{};
+};
+
 struct WindowObstructionState {
     bool isFullscreen = false;
     bool isExclusiveFullscreen = false;
     bool isMaximizedOrCoveringTopCenter = false;
     bool isCursorInTopHeaderBand = false;
+    bool isForegroundMovingOrSizing = false;
+    bool isCursorNearTopForSnap = false;
     std::string activeProcessName;
-    std::string activeWindowTitle;
 };
 
 struct RunningAppInfo {
@@ -35,28 +43,23 @@ struct RunningAppInfo {
 
 class Win32Helper {
 public:
-    static constexpr UINT kWmHotkey = WM_HOTKEY;
-    static constexpr UINT kModAlt = MOD_ALT;
-    static constexpr UINT kModControl = MOD_CONTROL;
-    static constexpr UINT kModShift = MOD_SHIFT;
-    static constexpr UINT kModNorepeat = MOD_NOREPEAT;
-
     static void EnableDarkTitleBar(HWND hwnd);
     static void HideFromAltTab(HWND hwnd);
     static void SetWindowClickThrough(HWND hwnd, bool clickThrough);
     static void TrimProcessWorkingSet();
 
     static ScreenBounds GetPrimaryScreenBounds(HWND referenceHwnd = nullptr);
-    static bool TryGetCursorPosition(POINT& pt);
-    static bool IsCursorInTopCenterTriggerZone(HWND hwnd, double halfWidthDip, double triggerHeightDip);
-    static bool IsCursorOverRect(HWND hwnd, int leftDip, int topDip, int widthDip, int heightDip);
+    static std::vector<MonitorInfoEx> EnumerateMonitors();
+    static ScreenBounds GetMonitorBoundsByDeviceName(const std::string& deviceName, HWND fallbackHwnd = nullptr);
+    static ScreenBounds GetMonitorBoundsForPoint(POINT pt, HWND fallbackHwnd = nullptr);
+    static ScreenBounds GetMonitorBoundsForForegroundWindow(HWND selfHwnd);
+    static bool IsCursorInTopCenterTriggerZone(const ScreenBounds& screen, double halfWidthDip, double triggerHeightDip);
+    static bool IsCursorOverRect(HWND hwnd, const ScreenBounds& screen, int leftDip, int topDip, int widthDip, int heightDip);
 
     static std::string GetProcessNameForWindow(HWND hWnd);
-    static std::string GetWindowTitleText(HWND hWnd);
-    static std::string GetForegroundUserAppProcessName(HWND selfHwnd);
     static std::vector<RunningAppInfo> GetRunningTopLevelWindowApps(HWND selfHwnd);
 
-    static WindowObstructionState DetectPrimaryTopObstruction(HWND selfHwnd, double notchBandHalfWidthDip = 120.0);
+    static WindowObstructionState DetectTopObstructionOnScreen(HWND selfHwnd, const ScreenBounds& screen, double notchBandHalfWidthDip = 120.0);
 
     static bool IsAutoStartEnabled();
     static bool SetAutoStartEnabled(bool enable);

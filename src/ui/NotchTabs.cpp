@@ -164,22 +164,6 @@ std::wstring FormatBytesRateShort(double bps) {
     return buf;
 }
 
-void SplitBytesRateParts(double bps, std::wstring& outVal, std::wstring& outUnit) {
-    wchar_t buf[32]{};
-    if (bps >= 1048576.0) {
-        std::swprintf(buf, 32, L"%.1f", bps / 1048576.0);
-        outVal = buf;
-        outUnit = L"MB/s";
-    } else if (bps >= 1024.0) {
-        std::swprintf(buf, 32, L"%.0f", bps / 1024.0);
-        outVal = buf;
-        outUnit = L"KB/s";
-    } else {
-        outVal = L"0";
-        outUnit = L"KB/s";
-    }
-}
-
 std::wstring FormatIsoTimeShort(const std::string& iso) {
     if (iso.empty()) return L"";
     size_t tPos = iso.find('T');
@@ -187,33 +171,6 @@ std::wstring FormatIsoTimeShort(const std::string& iso) {
         return Utf8ToWide(iso.substr(tPos + 1, 5));
     }
     return iso.size() >= 5 ? Utf8ToWide(iso.substr(0, 5)) : Utf8ToWide(iso);
-}
-
-std::wstring CleanGpuDisplayName(const std::string& raw) {
-    if (raw.empty()) return L"GPU";
-    std::string s = raw;
-    auto eraseToken = [&](const std::string& tok) {
-        for (;;) {
-            size_t p = s.find(tok);
-            if (p == std::string::npos) break;
-            s.erase(p, tok.size());
-        }
-    };
-    eraseToken("(R)");
-    eraseToken("(TM)");
-    eraseToken("GeForce ");
-    eraseToken("Radeon ");
-    if (s.size() > 14) eraseToken(" Graphics");
-    while (s.find("  ") != std::string::npos) {
-        size_t p = s.find("  ");
-        s.erase(p, 1);
-    }
-    while (!s.empty() && s.front() == ' ') s.erase(s.begin());
-    while (!s.empty() && s.back() == ' ') s.pop_back();
-    if (s == "Intel") s = "Intel GPU";
-    std::wstring w = Utf8ToWide(s.empty() ? raw : s);
-    if (w.size() > 16) w = w.substr(0, 15) + L"\x2026";
-    return w;
 }
 
 std::vector<double> NormalizeNetSparkHistory(const std::vector<double>& netBytesHistory) {
@@ -229,6 +186,7 @@ std::vector<double> NormalizeNetSparkHistory(const std::vector<double>& netBytes
 
 VectorIconId TabVectorIcon(const std::string& key) {
     if (key == "TabMusic") return VectorIconId::TabMusic;
+    if (key == "TabDevices") return VectorIconId::TabDevices;
     if (key == "TabSystem") return VectorIconId::TabSystem;
     if (key == "TabTimer") return VectorIconId::TabTimer;
     if (key == "TabShelf") return VectorIconId::TabShelf;
@@ -238,13 +196,92 @@ VectorIconId TabVectorIcon(const std::string& key) {
     return VectorIconId::TabMusic;
 }
 
+std::wstring TabDisplayTitle(const std::string& key) {
+    if (key == "TabMusic") return L"Musik";
+    if (key == "TabDevices") return L"Perangkat";
+    if (key == "TabSystem") return L"Sistem";
+    if (key == "TabTimer") return L"Timer";
+    if (key == "TabShelf") return L"File Shelf";
+    if (key == "TabNotes") return L"Catatan";
+    if (key == "TabTodo") return L"To-Do";
+    if (key == "TabNotifications") return L"Notifikasi";
+    return L"PillNotch";
+}
+
+VectorIconId DeviceCategoryIcon(DeviceCategory cat) {
+    switch (cat) {
+        case DeviceCategory::Laptop: return VectorIconId::DeviceLaptop;
+        case DeviceCategory::Mouse: return VectorIconId::DeviceMouse;
+        case DeviceCategory::Headset: return VectorIconId::DeviceHeadset;
+        case DeviceCategory::Earbuds: return VectorIconId::DeviceEarbuds;
+        case DeviceCategory::Keyboard: return VectorIconId::DeviceKeyboard;
+        case DeviceCategory::Gamepad: return VectorIconId::DeviceGamepad;
+        case DeviceCategory::Speaker: return VectorIconId::SpeakerOn;
+        default: return VectorIconId::DeviceBluetooth;
+    }
+}
+
+std::wstring DeviceTransportShort(DeviceTransport tr) {
+    switch (tr) {
+        case DeviceTransport::Internal: return L"PC";
+        case DeviceTransport::Bluetooth: return L"BT";
+        case DeviceTransport::Dongle24G: return L"2.4G";
+        case DeviceTransport::Usb: return L"USB";
+        case DeviceTransport::XInput: return L"PAD";
+        default: return L"DEV";
+    }
+}
+
+D2D1_COLOR_F BatteryStatusColor(int pct, bool charging, float alpha) {
+    if (charging) return D2D1::ColorF(0.20f, 0.85f, 0.56f, alpha);
+    if (pct < 0) return D2D1::ColorF(0.38f, 0.65f, 0.98f, alpha);
+    if (pct <= 15) return D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha);
+    if (pct <= 35) return D2D1::ColorF(0.98f, 0.75f, 0.14f, alpha);
+    return D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha);
+}
+
+void DrawMiniBatteryRing(ID2D1DCRenderTarget* rt, D2DRenderer& d2d, float cx, float cy, float radius,
+                         int pct, bool charging, float alpha) {
+    if (!rt) return;
+    D2D1_COLOR_F col = BatteryStatusColor(pct, charging, alpha);
+    ID2D1SolidColorBrush* trBr = d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f * alpha), 14);
+    ID2D1SolidColorBrush* fgBr = d2d.SolidBrush(col, 15);
+    if (trBr) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), trBr, 1.75f);
+    float ratio = (pct >= 0) ? std::clamp(pct / 100.0f, 0.04f, 1.0f) : 1.0f;
+    winrt::com_ptr<ID2D1PathGeometry> arc;
+    if (fgBr && d2d.BuildArcGeometry(cx, cy, radius, -90.0f, std::min(359.7f, ratio * 359.8f), arc) && arc) {
+        DrawRoundStrokedGeometry(rt, d2d.Factory(), arc.get(), fgBr, 1.85f);
+    }
+    if (charging) {
+        DrawVectorIcon(rt, d2d.Factory(), VectorIconId::PowerBolt, cx - 3.0f, cy - 3.0f, 6.0f, col, true, 1.0f);
+    } else if (fgBr) {
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 1.6f, 1.6f), fgBr);
+    }
+}
+
+void FormatStatusDateTime(std::wstring& outDate, std::wstring& outTime) {
+    static const wchar_t* kDays[] = { L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab" };
+    static const wchar_t* kMonths[] = { L"", L"Jan", L"Feb", L"Mar", L"Apr", L"Mei", L"Jun", L"Jul", L"Agu", L"Sep", L"Okt", L"Nov", L"Des" };
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    const wchar_t* day = (st.wDayOfWeek < 7) ? kDays[st.wDayOfWeek] : L"";
+    const wchar_t* mon = (st.wMonth >= 1 && st.wMonth <= 12) ? kMonths[st.wMonth] : L"";
+    wchar_t dBuf[32]{};
+    wchar_t tBuf[16]{};
+    std::swprintf(dBuf, 32, L"%s %d %s %d", day, st.wDay, mon, st.wYear);
+    std::swprintf(tBuf, 16, L"%02d:%02d", st.wHour, st.wMinute);
+    outDate = dBuf;
+    outTime = tBuf;
+}
+
 void PushHit(std::vector<UiHitTarget>& hits, float x, float y, float w, float h,
              const std::string& action, const std::string& arg = "", int index = -1) {
     hits.push_back({ x, y, w, h, action, arg, index });
 }
 
-void DrawAreaSparkline(ID2D1DCRenderTarget* rt, ID2D1Factory* factory, const D2D1_COLOR_F& col,
+void DrawAreaSparkline(ID2D1DCRenderTarget* rt, D2DRenderer& d2d, const D2D1_COLOR_F& col,
                        float x, float y, float w, float h, const std::vector<double>& values, float alpha) {
+    ID2D1Factory* factory = d2d.Factory();
     if (!rt || !factory || values.size() < 2 || w <= 4.0f || h <= 4.0f) return;
 
     float dx = w / static_cast<float>(values.size() - 1);
@@ -273,11 +310,10 @@ void DrawAreaSparkline(ID2D1DCRenderTarget* rt, ID2D1Factory* factory, const D2D
         aSink->Close();
         lSink->Close();
 
-        winrt::com_ptr<ID2D1SolidColorBrush> fillBrush, strokeBrush;
-        rt->CreateSolidColorBrush(D2D1::ColorF(col.r, col.g, col.b, 0.16f * alpha), fillBrush.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(col.r, col.g, col.b, alpha), strokeBrush.put());
-        if (fillBrush) rt->FillGeometry(areaGeom.get(), fillBrush.get());
-        if (strokeBrush) rt->DrawGeometry(lineGeom.get(), strokeBrush.get(), 1.3f);
+        ID2D1SolidColorBrush* fillBrush = d2d.SolidBrush(D2D1::ColorF(col.r, col.g, col.b, 0.16f * alpha), 14);
+        ID2D1SolidColorBrush* strokeBrush = d2d.SolidBrush(D2D1::ColorF(col.r, col.g, col.b, alpha), 15);
+        if (fillBrush) rt->FillGeometry(areaGeom.get(), fillBrush);
+        if (strokeBrush) rt->DrawGeometry(lineGeom.get(), strokeBrush, 1.3f);
     }
 }
 
@@ -290,24 +326,62 @@ const std::string& NotchWindow::CurrentTabKey() const {
     return _visibleTabs[static_cast<size_t>(idx)];
 }
 
+void NotchWindow::SwitchToTabIndex(int newIdx, int directionHint) {
+    if (_visibleTabs.empty()) return;
+    int n = static_cast<int>(_visibleTabs.size());
+    newIdx = ((newIdx % n) + n) % n;
+    if (newIdx == _currentTabIdx) return;
+
+    int oldIdx = _currentTabIdx;
+    std::string oldKey = CurrentTabKey();
+    int dir = (directionHint != 0) ? directionHint : ((newIdx > oldIdx) ? 1 : -1);
+    _currentTabIdx = newIdx;
+
+    if (_visualState == IslandVisualState::Expanded && !_isAutoHidden && _hwnd) {
+        _prevTabKey = oldKey;
+        _prevTabIdx = oldIdx;
+        _tabTransitionDir = dir;
+        _tabAnim = 0.0;
+        _tabAnimVel = 0.0;
+        EnsureAnimLoopStarted();
+        _tabAnimActive = true;
+        SyncPopupEditors(true);
+        SetAnimLoopActive(true);
+        TriggerBubblePulse(85.0, -34.0, 3.0);
+    } else {
+        _prevTabKey.clear();
+        _prevTabIdx = -1;
+        _tabAnim = 1.0;
+        _tabAnimVel = 0.0;
+        _tabAnimActive = false;
+    }
+
+    SyncHardwareDemandMode();
+    SyncAnimatedTimers();
+    if (!_tabAnimActive) SyncPopupEditors(false);
+    Render();
+}
+
 void NotchWindow::SwitchToTabKey(const std::string& key) {
     for (int i = 0; i < static_cast<int>(_visibleTabs.size()); ++i) {
         if (_visibleTabs[i] == key) {
-            _currentTabIdx = i;
-            SyncHardwareDemandMode();
-            SyncPopupEditors(false);
-            Render();
+            SwitchToTabIndex(i, 0);
             return;
         }
     }
 }
 
 void NotchWindow::SyncHardwareDemandMode() {
-    bool needFull = !_isAutoHidden &&
-                    _visualState == IslandVisualState::Expanded &&
+    bool isExpandedVisible = !_isAutoHidden && _visualState == IslandVisualState::Expanded;
+    bool needFull = isExpandedVisible &&
                     CurrentTabKey() == "TabSystem" &&
                     _settings.enableMonitorModule;
     _hw.SetDemandMode(needFull ? HardwareDemandMode::FullMetrics : HardwareDemandMode::Paused, needFull);
+
+    bool needDevicesFast = isExpandedVisible &&
+                           CurrentTabKey() == "TabDevices" &&
+                           _settings.enableDevicesModule;
+    _devices.SetExpandedDevicesTab(needDevicesFast);
 }
 
 void NotchWindow::SyncAnimatedTimers() {
@@ -338,9 +412,79 @@ bool NotchWindow::IsEditingText() const {
     return _inlinePopup.IsVisible() || _notesPopup.HasFocus() || _findPopup.HasFocus();
 }
 
+void NotchWindow::EnsureNotesPopup() {
+    if (_notesPopup.Handle() || !_hwnd) return;
+    _notesPopup.Create(_hwnd, true, _notesData.wordWrap, true);
+    _notesPopup.SetFontSizePt(_notesData.fontSize, _screen.scaleX);
+    _notesPopup.SetPlaceholder(L"Tulis catatan cepat di sini... (Ctrl+F cari)");
+    _notesPopup.SetText(_notesData.content);
+    _notesPopup.onScrollChanged = [this]() {
+        if (!_springActive) Render();
+    };
+    _notesPopup.onTextChanged = [this](const std::string& text) {
+        if (_notesData.content != text) {
+            _notesData.content = text;
+            _notesDirty = true;
+            _notesStatusMsg = "Menyimpan...";
+            SetTimer(_hwnd, kTimerNotesAutoSave, 650, nullptr);
+        }
+        _notesPopup.GetCaretMetrics(_notesLine, _notesCol, _notesLineCount, _notesCharCount);
+        Render();
+    };
+    _notesPopup.onFocusChanged = [this](bool) {
+        Render();
+    };
+    _notesPopup.GetCaretMetrics(_notesLine, _notesCol, _notesLineCount, _notesCharCount);
+}
+
+void NotchWindow::EnsureFindPopup() {
+    if (_findPopup.Handle() || !_hwnd) return;
+    _findPopup.Create(_hwnd, false, false);
+    _findPopup.SetFontSizePt(9.5, _screen.scaleX);
+    _findPopup.onSubmitted = [this](const std::string& needle) {
+        if (_notesPopup.Handle()) _notesPopup.FindAndSelectNext(needle);
+    };
+    _findPopup.onCancelled = [this]() {
+        _notesShowFind = false;
+        _findPopup.Hide();
+        Render();
+    };
+}
+
+void NotchWindow::EnsureInlinePopup() {
+    if (_inlinePopup.Handle() || !_hwnd) return;
+    _inlinePopup.Create(_hwnd, false, false);
+    _inlinePopup.SetFontSizePt(9.3, _screen.scaleX);
+    _inlinePopup.onSubmitted = [this](const std::string&) {
+        CloseInlinePopup(true);
+    };
+    _inlinePopup.onCancelled = [this]() {
+        CloseInlinePopup(false);
+    };
+    _inlinePopup.onFocusChanged = [this](bool focused) {
+        if (!focused && _inlineKind != InlinePopupKind::None) {
+            bool commit = false;
+            if (_inlineKind == InlinePopupKind::TodoAdd && _hwnd) {
+                POINT pt{};
+                if (GetCursorPos(&pt) && ScreenToClient(_hwnd, &pt)) {
+                    double dx = pt.x / _screen.scaleX;
+                    double dy = pt.y / _screen.scaleY;
+                    if (dx >= _inlineRect.x + _inlineRect.w - 4.0 &&
+                        dx <= _inlineRect.x + _inlineRect.w + 30.0 &&
+                        dy >= _inlineRect.y - 4.0 &&
+                        dy <= _inlineRect.y + _inlineRect.h + 4.0) {
+                        commit = true;
+                    }
+                }
+            }
+            CloseInlinePopup(commit);
+        }
+    };
+}
+
 void NotchWindow::SyncPopupEditors(bool forceHide) {
     if (!_hwnd) return;
-    bool showNotes = !forceHide && !_isAutoHidden && !_springActive &&
+    bool showNotes = !forceHide && !_isAutoHidden && !_springActive && !_tabAnimActive &&
                      _visualState == IslandVisualState::Expanded &&
                      CurrentTabKey() == "TabNotes" &&
                      _inlineKind == InlinePopupKind::None;
@@ -349,6 +493,7 @@ void NotchWindow::SyncPopupEditors(bool forceHide) {
         _notesPopup.Hide();
         _findPopup.Hide();
     } else {
+        EnsureNotesPopup();
         double w = _animW;
         double h = _animH;
         double ox = (_winW - w) * 0.5;
@@ -358,30 +503,31 @@ void NotchWindow::SyncPopupEditors(bool forceHide) {
         ClientToScreen(_hwnd, &originPx);
 
         double cx = ox + 40.0;
-        double cy = oy + 31.0;
+        double cy = oy + 30.0 + 21.0;
         double cw = std::max(80.0, w - 86.0);
 
         if (_notesShowFind) {
+            EnsureFindPopup();
             int fx = originPx.x + static_cast<int>(std::llround(cx * _screen.scaleX));
-            int fy = originPx.y + static_cast<int>(std::llround((oy + 29.0) * _screen.scaleY));
+            int fy = originPx.y + static_cast<int>(std::llround((oy + 30.0 + 20.5) * _screen.scaleY));
             int fw = static_cast<int>(std::llround((cw - 44.0) * _screen.scaleX));
             int fh = static_cast<int>(std::llround(18.0 * _screen.scaleY));
             _findPopup.SetColors(RGB(14, 14, 16), RGB(241, 245, 249));
             _findPopup.ShowAtScreenRect(fx, fy, fw, fh, false, _screen.scaleX);
-            cy = oy + 50.0;
+            cy = oy + 30.0 + 41.0;
         } else {
             _findPopup.Hide();
         }
 
-        // Removed bottom Ln/Col status footer so Notes editor gains full height
-        double bottomLimit = oy + h - 25.0;
+        // Fit strictly inside Band 2 anchored to base expandedHeight
+        double bottomLimit = oy + std::min(_settings.expandedHeight, h) - 22.0;
         double ch = std::max(30.0, bottomLimit - cy);
         int nx = originPx.x + static_cast<int>(std::llround(cx * _screen.scaleX));
         int ny = originPx.y + static_cast<int>(std::llround(cy * _screen.scaleY));
         int nw = static_cast<int>(std::llround(cw * _screen.scaleX));
         int nh = static_cast<int>(std::llround(ch * _screen.scaleY));
 
-        // Pure jet-black seamless canvas matching NotesView.xaml screenshot 12
+        // Pure jet-black seamless canvas for Notes editor
         _notesPopup.SetColors(RGB(0, 0, 0), RGB(243, 244, 246));
         _notesPopup.SetWordWrap(_notesData.wordWrap);
         _notesPopup.SetFontSizePt(_notesData.fontSize, _screen.scaleX);
@@ -396,6 +542,7 @@ void NotchWindow::SyncPopupEditors(bool forceHide) {
 void NotchWindow::OpenInlinePopup(InlinePopupKind kind, const std::string& initialText, const std::string& targetId,
                                   float dipX, float dipY, float dipW, float dipH) {
     if (!_hwnd) return;
+    EnsureInlinePopup();
     _inlineKind = kind;
     _inlineTargetId = targetId;
     _inlineRect = { dipX, dipY, dipW, dipH, "", "" };
@@ -542,16 +689,17 @@ void NotchWindow::TickTimerStopwatch() {
 }
 
 winrt::com_ptr<ID2D1Bitmap> NotchWindow::EnsureMediaArtBitmap() {
-    if (!_mediaState.hasSession || _mediaState.artBgra.empty() ||
+    if (!_mediaState.hasSession || !_mediaState.artBgra || _mediaState.artBgra->empty() ||
         _mediaState.artWidth <= 0 || _mediaState.artHeight <= 0) {
+        _cachedArtBitmap = nullptr;
+        _cachedArtVersion = 0;
         return nullptr;
     }
-    if (_cachedArtBitmap && _cachedArtSig.size() == _mediaState.artBgra.size() &&
-        std::memcmp(_cachedArtSig.data(), _mediaState.artBgra.data(), std::min<size_t>(256, _cachedArtSig.size())) == 0) {
+    if (_cachedArtBitmap && _cachedArtVersion == _mediaState.artVersion) {
         return _cachedArtBitmap;
     }
-    _cachedArtBitmap = _d2d.CreateBitmapFromBgra(_mediaState.artWidth, _mediaState.artHeight, _mediaState.artBgra.data());
-    _cachedArtSig = _mediaState.artBgra;
+    _cachedArtBitmap = _d2d.CreateBitmapFromBgra(_mediaState.artWidth, _mediaState.artHeight, _mediaState.artBgra->data());
+    _cachedArtVersion = _mediaState.artVersion;
     return _cachedArtBitmap;
 }
 
@@ -577,40 +725,6 @@ winrt::com_ptr<ID2D1Bitmap> NotchWindow::EnsureFileIconBitmap(const std::string&
     }
     _fileIconCache[pathUtf8] = bmp;
     return bmp;
-}
-
-std::string NotchWindow::FormatFileMetadataSummary(const std::string& pathUtf8) {
-    auto it = _fileMetaCache.find(pathUtf8);
-    if (it != _fileMetaCache.end()) return it->second;
-    if (_fileMetaCache.size() >= 64) _fileMetaCache.clear();
-
-    std::wstring wPath = Utf8ToWide(pathUtf8);
-    WIN32_FILE_ATTRIBUTE_DATA fad{};
-    std::string meta = "File";
-    if (GetFileAttributesExW(wPath.c_str(), GetFileExInfoStandard, &fad)) {
-        if (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            meta = "Folder";
-        } else {
-            uint64_t bytes = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
-            char sizeBuf[32]{};
-            if (bytes >= 1073741824ULL) std::snprintf(sizeBuf, 32, "%.1f GB", bytes / 1073741824.0);
-            else if (bytes >= 1048576ULL) std::snprintf(sizeBuf, 32, "%.1f MB", bytes / 1048576.0);
-            else if (bytes >= 1024ULL) std::snprintf(sizeBuf, 32, "%llu KB", static_cast<unsigned long long>(bytes / 1024ULL));
-            else std::snprintf(sizeBuf, 32, "%llu B", static_cast<unsigned long long>(bytes));
-
-            std::string ext;
-            size_t slash = pathUtf8.find_last_of("\\/");
-            size_t dot = pathUtf8.find_last_of('.');
-            if (dot != std::string::npos && (slash == std::string::npos || dot > slash) && dot + 1 < pathUtf8.size()) {
-                ext = pathUtf8.substr(dot + 1);
-                for (char& ch : ext) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-                if (ext.size() > 6) ext.resize(6);
-            }
-            meta = ext.empty() ? std::string(sizeBuf) : (std::string(sizeBuf) + " \xE2\x80\xA2 " + ext);
-        }
-    }
-    _fileMetaCache[pathUtf8] = meta;
-    return meta;
 }
 
 void NotchWindow::AddShelfFiles(const std::vector<std::string>& paths, bool allowAutoExpand) {
@@ -725,18 +839,17 @@ void NotchWindow::RenderAutoHideBezelDots(ID2D1DCRenderTarget* rt, float ox, flo
     float eyeY = oy + 3.8f - eyeH * 0.5f;
 
     auto drawPeekEye = [&](float ex, const D2D1_COLOR_F& ec, const D2D1_COLOR_F& gc) {
-        winrt::com_ptr<ID2D1SolidColorBrush> eyeBr, glowBr;
-        rt->CreateSolidColorBrush(ec, eyeBr.put());
-        rt->CreateSolidColorBrush(gc, glowBr.put());
+        ID2D1SolidColorBrush* eyeBr = _d2d.SolidBrush(ec, 0);
+        ID2D1SolidColorBrush* glowBr = _d2d.SolidBrush(gc, 1);
         if (glowBr && _eyeScaleY > 0.35f) {
             rt->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(ex - 1.3f, eyeY - 1.0f, ex + eyeW + 1.3f, eyeY + eyeH + 1.0f), 2.3f, 2.3f),
-                glowBr.get());
+                glowBr);
         }
         if (eyeBr) {
             rt->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(ex, eyeY, ex + eyeW, eyeY + eyeH), 1.3f, 1.3f),
-                eyeBr.get());
+                eyeBr);
         }
     };
     drawPeekEye(midX - 4.5f, leftEyeCol, leftGlowCol);
@@ -744,12 +857,8 @@ void NotchWindow::RenderAutoHideBezelDots(ID2D1DCRenderTarget* rt, float ox, flo
 }
 
 void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t accentArgb) {
-    winrt::com_ptr<ID2D1SolidColorBrush> whiteBrush, mutedBrush, accentBrush, glowSoftBrush, glowMidBrush;
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), whiteBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.69f, 0.72f, 0.78f, alpha), mutedBrush.put());
-    rt->CreateSolidColorBrush(ArgbToColorF(accentArgb, alpha), accentBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.47f, 0.75f, 1.0f, 0.22f * alpha), glowSoftBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.47f, 0.75f, 1.0f, 0.45f * alpha), glowMidBrush.put());
+    ID2D1SolidColorBrush* whiteBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), 0);
+    ID2D1SolidColorBrush* mutedBrush = _d2d.SolidBrush(D2D1::ColorF(0.69f, 0.72f, 0.78f, alpha), 1);
 
     int pendingTodos = 0;
     for (const auto& t : _todos) if (!t.isDone) ++pendingTodos;
@@ -758,7 +867,7 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
     bool showTimer = _timerRunning || _timerFinished;
 
     if (ShouldShowMediaInCollapsedPill()) {
-        // 1:1 with MainWindow.xaml MiniStatusPanel + simultaneous Timer & Notification badges
+        // Collapsed media mini-status bar with optional Timer & Notification badges
         float artSize = std::min(17.0f, std::max(12.0f, h - 10.0f));
         float artX = ox + 10.0f;
         float artY = oy + (h - artSize) * 0.5f;
@@ -766,20 +875,19 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
         if (artBmp) {
             DrawRoundedBitmap(rt, artBmp.get(), artX, artY, artSize, artSize, 4.5f, alpha);
         } else {
-            winrt::com_ptr<ID2D1SolidColorBrush> artBg;
-            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.13f * alpha), artBg.put());
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(artX, artY, artX + artSize, artY + artSize), 4.5f, 4.5f), artBg.get());
+            if (auto* artBg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, 0.13f * alpha), 2)) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(artX, artY, artX + artSize, artY + artSize), 4.5f, 4.5f), artBg);
+            }
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabMusic, artX + 3.5f, artY + 3.5f, artSize - 7.0f,
                            D2D1::ColorF(1, 1, 1, 0.8f * alpha), false, 1.2f);
         }
         if (unreadNotif > 0) {
-            winrt::com_ptr<ID2D1SolidColorBrush> blkBr, blueDotBr;
-            rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, alpha), blkBr.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, alpha), blueDotBr.put());
+            ID2D1SolidColorBrush* blkBr = _d2d.SolidBrush(D2D1::ColorF(0, 0, 0, alpha), 3);
+            ID2D1SolidColorBrush* blueDotBr = _d2d.SolidBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, alpha), 4);
             float dx = artX + artSize - 1.0f;
             float dy = artY + 1.0f;
-            if (blkBr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, dy), 3.3f, 3.3f), blkBr.get());
-            if (blueDotBr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, dy), 2.2f, 2.2f), blueDotBr.get());
+            if (blkBr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, dy), 3.3f, 3.3f), blkBr);
+            if (blueDotBr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, dy), 2.2f, 2.2f), blueDotBr);
         }
 
         // Right Timer countdown badge (when active concurrently with music) + 5-bar waveform
@@ -788,11 +896,11 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
             double dispRem = _timerRunning ? std::ceil(std::max(0.0, _timerRemainingSec) - 0.02) : _timerRemainingSec;
             std::wstring rem = _timerModeStopwatch ? FormatSecondsClock(_stopwatchElapsedSec) : FormatSecondsClock(dispRem);
             float timerW = std::max(34.0f, static_cast<float>(rem.size()) * 6.0f + 4.0f);
-            winrt::com_ptr<ID2D1SolidColorBrush> tFg;
-            rt->CreateSolidColorBrush(_timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : ArgbToColorF(accentArgb, alpha), tFg.put());
+            ID2D1SolidColorBrush* tFg = _d2d.SolidBrush(
+                _timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : ArgbToColorF(accentArgb, alpha), 5);
             if (_smallRightFmt && tFg) {
                 rt->DrawTextW(rem.c_str(), static_cast<UINT32>(rem.size()), _smallRightFmt.get(),
-                    D2D1::RectF(rightEdge - timerW, oy, rightEdge, oy + h), tFg.get());
+                    D2D1::RectF(rightEdge - timerW, oy, rightEdge, oy + h), tFg);
             }
             rightEdge -= (timerW + 5.0f);
         }
@@ -806,9 +914,12 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
                 ? (3.5f + 7.5f * (0.5f + 0.5f * std::sin((_eqTick * 0.65f) + i * 1.35f)))
                 : kBaseH[i] * 0.55f;
             float bx = eqX + i * 3.4f;
-            rt->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(bx, eqMidY - barH * 0.5f, bx + 2.0f, eqMidY + barH * 0.5f), 1.0f, 1.0f),
-                _mediaState.isPlaying ? whiteBrush.get() : mutedBrush.get());
+            ID2D1SolidColorBrush* eqBr = _mediaState.isPlaying ? whiteBrush : mutedBrush;
+            if (eqBr) {
+                rt->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(bx, eqMidY - barH * 0.5f, bx + 2.0f, eqMidY + barH * 0.5f), 1.0f, 1.0f),
+                    eqBr);
+            }
         }
 
         // Active synced lyric or track title centered cleanly between art and right controls
@@ -817,13 +928,14 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
         std::wstring wTitle = Utf8ToWide(displayStr);
         IDWriteTextFormat* bannerFmt = _collapsedLyricFmt ? _collapsedLyricFmt.get() : _titleFmt.get();
         if (bannerFmt) {
-            winrt::com_ptr<ID2D1SolidColorBrush> lyricCol;
-            if (isSyncedLyric) {
-                rt->CreateSolidColorBrush(D2D1::ColorF(0.84f, 0.94f, 1.0f, alpha), lyricCol.put());
+            ID2D1SolidColorBrush* lyricCol = isSyncedLyric
+                ? _d2d.SolidBrush(D2D1::ColorF(0.84f, 0.94f, 1.0f, alpha), 6)
+                : nullptr;
+            ID2D1SolidColorBrush* txtBr = lyricCol ? lyricCol : whiteBrush;
+            if (txtBr) {
+                rt->DrawTextW(wTitle.c_str(), static_cast<UINT32>(wTitle.size()), bannerFmt,
+                    D2D1::RectF(artX + artSize + 6.0f, oy + 1.0f, eqX - 6.0f, oy + h - 1.0f), txtBr);
             }
-            rt->DrawTextW(wTitle.c_str(), static_cast<UINT32>(wTitle.size()), bannerFmt,
-                D2D1::RectF(artX + artSize + 6.0f, oy + 1.0f, eqX - 6.0f, oy + h - 1.0f),
-                (isSyncedLyric && lyricCol) ? lyricCol.get() : whiteBrush.get());
         }
         return;
     }
@@ -848,21 +960,20 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
             ? static_cast<float>(std::clamp(std::fmod(_stopwatchElapsedSec, 60.0) / 60.0, 0.02, 1.0))
             : (_timerPresetSec > 0 ? static_cast<float>(std::clamp(_timerRemainingSec / _timerPresetSec, 0.0, 1.0)) : 0.0f));
 
-        winrt::com_ptr<ID2D1SolidColorBrush> trBr, arcBr, lblBr, numBr, badgeBr;
-        rt->CreateSolidColorBrush(ringTrackCol, trBr.put());
-        rt->CreateSolidColorBrush(ringArcCol, arcBr.put());
-        rt->CreateSolidColorBrush(labelCol, lblBr.put());
-        rt->CreateSolidColorBrush(_timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), numBr.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, 0.88f * alpha), badgeBr.put());
+        ID2D1SolidColorBrush* trBr = _d2d.SolidBrush(ringTrackCol, 7);
+        ID2D1SolidColorBrush* arcBr = _d2d.SolidBrush(ringArcCol, 8);
+        ID2D1SolidColorBrush* lblBr = _d2d.SolidBrush(labelCol, 9);
+        ID2D1SolidColorBrush* numBr = _d2d.SolidBrush(_timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), 10);
+        ID2D1SolidColorBrush* badgeBr = _d2d.SolidBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, 0.88f * alpha), 11);
 
-        if (trBr) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), ringR, ringR), trBr.get(), 1.9f);
+        if (trBr) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), ringR, ringR), trBr, 1.9f);
         if (pct > 0.01f && arcBr) {
             winrt::com_ptr<ID2D1PathGeometry> arcGeom;
             if (_d2d.BuildArcGeometry(rCx, rCy, ringR, -90.0f, std::min(359.7f, pct * 359.8f), arcGeom) && arcGeom) {
-                DrawRoundStrokedGeometry(rt, _d2d.Factory(), arcGeom.get(), arcBr.get(), 1.9f);
+                DrawRoundStrokedGeometry(rt, _d2d.Factory(), arcGeom.get(), arcBr, 1.9f);
             }
         }
-        if (arcBr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), 1.9f, 1.9f), arcBr.get());
+        if (arcBr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), 1.9f, 1.9f), arcBr);
 
         // Left-Center: Mode / Preset / Lap tag
         std::wstring modeTag;
@@ -896,12 +1007,12 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
         if (_smallLeftFmt && lblBr && numLeft > textLeft + 18.0f) {
             rt->DrawTextW(modeTag.c_str(), static_cast<UINT32>(modeTag.size()), _smallLeftFmt.get(),
                 D2D1::RectF(textLeft, oy + 0.5f, numLeft - 4.0f, oy + h - 0.5f),
-                (_timerModeStopwatch && !_stopwatchLaps.empty() && badgeBr) ? badgeBr.get() : lblBr.get());
+                (_timerModeStopwatch && !_stopwatchLaps.empty() && badgeBr) ? badgeBr : lblBr);
         }
         IDWriteTextFormat* numFmt = _collapsedTimerNumFmt ? _collapsedTimerNumFmt.get() : _smallRightFmt.get();
         if (numFmt && numBr) {
             rt->DrawTextW(timeText.c_str(), static_cast<UINT32>(timeText.size()), numFmt,
-                D2D1::RectF(numLeft, oy, ox + w - 12.0f, oy + h), numBr.get());
+                D2D1::RectF(numLeft, oy, ox + w - 12.0f, oy + h), numBr);
         }
 
         // Subtle bottom hairline progress track inside the capsule
@@ -910,67 +1021,150 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
             float bx0 = ox + barMargin;
             float bw = w - barMargin * 2.0f;
             float by = oy + h - 2.6f;
-            winrt::com_ptr<ID2D1SolidColorBrush> barTrackBr;
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * alpha), barTrackBr.put());
-            if (barTrackBr) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx0, by, bx0 + bw, by + 1.3f), 0.65f, 0.65f), barTrackBr.get());
+            if (auto* barTrackBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * alpha), 12)) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx0, by, bx0 + bw, by + 1.3f), 0.65f, 0.65f), barTrackBr);
+            }
             if (pct > 0.01f && arcBr) {
-                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx0, by, bx0 + bw * pct, by + 1.3f), 0.65f, 0.65f), arcBr.get());
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx0, by, bx0 + bw * pct, by + 1.3f), 0.65f, 0.65f), arcBr);
             }
         }
         return;
     }
 
-    // Idle mode: Centered Plain Mascot Eyes ONLY (no pill boxes!)
-    // White idle | Blue = Notification | Green = To-Do | Left Green + Right Blue = Both
+    // Idle mode: Clock + Battery Ring <-> Expressive Companion Eyes when user is idle
+    SYSTEMTIME stCur{};
+    GetLocalTime(&stCur);
+    if (_cachedStatusMinute != stCur.wMinute || _cachedStatusTime.empty()) {
+        _cachedStatusMinute = stCur.wMinute;
+        FormatStatusDateTime(_cachedStatusDate, _cachedStatusTime);
+        IDWriteTextFormat* hdrTitleFmt = _titleLeftFmt ? _titleLeftFmt.get() : _smallBoldLeftFmt.get();
+        _cachedStatusDateW = static_cast<float>(MeasureTextWidthDip(WideToUtf8(_cachedStatusDate), _smallLeftFmt.get(), 140.0));
+        _cachedStatusTimeW = static_cast<float>(MeasureTextWidthDip(WideToUtf8(_cachedStatusTime), hdrTitleFmt, 60.0));
+    }
+    const std::wstring& timeStr = _cachedStatusTime;
+
+    int batPct = _laptopBatt.batteryPercent;
+    bool batChg = _laptopBatt.isCharging;
     bool hasNotif = unreadNotif > 0;
-    D2D1_COLOR_F greenEye = D2D1::ColorF(0x34 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f, alpha);
-    D2D1_COLOR_F blueEye  = D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, alpha);
-    D2D1_COLOR_F whiteEye = D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha);
+    float m = static_cast<float>(std::clamp(_idleMascotAnim, 0.0, 1.0));
+    float clockA = alpha * std::clamp(1.0f - m * 1.6f, 0.0f, 1.0f);
+    float eyeA = alpha * std::clamp((m - 0.18f) / 0.82f, 0.0f, 1.0f);
 
-    D2D1_COLOR_F leftCol  = showTodo ? greenEye : (hasNotif ? blueEye : whiteEye);
-    D2D1_COLOR_F rightCol = hasNotif ? blueEye  : (showTodo ? greenEye : whiteEye);
+    if (clockA > 0.015f) {
+        float dy = -4.0f * m;
+        float ringX = ox + 17.5f;
+        float ringY = oy + h * 0.5f + dy;
+        DrawMiniBatteryRing(rt, _d2d, ringX, ringY, 5.8f, batPct, batChg, clockA);
 
-    auto glowFor = [&](const D2D1_COLOR_F& ec, float ga) {
-        bool isColored = showTodo || hasNotif;
-        return isColored
-            ? D2D1::ColorF(ec.r, ec.g, ec.b, ga * alpha)
-            : D2D1::ColorF(0.47f, 0.75f, 1.0f, ga * alpha);
-    };
-
-    float eyeW = 4.2f;
-    float eyeH = std::max(0.8f, 7.5f * _eyeScaleY);
-    float eyeY = oy + (h - eyeH) * 0.5f;
-    float midX = ox + w * 0.5f + _eyeShiftX;
-
-    auto drawColoredEye = [&](float ex, const D2D1_COLOR_F& ec) {
-        winrt::com_ptr<ID2D1SolidColorBrush> eBr, gSoft, gMid;
-        rt->CreateSolidColorBrush(ec, eBr.put());
-        rt->CreateSolidColorBrush(glowFor(ec, (showTodo || hasNotif) ? 0.28f : 0.22f), gSoft.put());
-        rt->CreateSolidColorBrush(glowFor(ec, (showTodo || hasNotif) ? 0.52f : 0.45f), gMid.put());
-        if (gSoft && gMid && _eyeScaleY > 0.35f) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex - 2.2f, eyeY - 2.2f, ex + eyeW + 2.2f, eyeY + eyeH + 2.2f), 4.0f, 4.0f), gSoft.get());
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex - 1.0f, eyeY - 1.0f, ex + eyeW + 1.0f, eyeY + eyeH + 1.0f), 3.0f, 3.0f), gMid.get());
+        IDWriteTextFormat* clkFmt = _titleFmt ? _titleFmt.get() : _clockFmt.get();
+        if (clkFmt) {
+            ID2D1SolidColorBrush* clkBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, clockA), 2);
+            float textLeft = ringX + 8.0f;
+            float textRight = ox + w - ((hasNotif || showTodo) ? 21.0f : 12.0f);
+            if (clkBr) {
+                rt->DrawTextW(timeStr.c_str(), static_cast<UINT32>(timeStr.size()), clkFmt,
+                    D2D1::RectF(textLeft, oy + dy, textRight, oy + h + dy), clkBr);
+            }
         }
-        if (eBr) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex, eyeY, ex + eyeW, eyeY + eyeH), 2.1f, 2.1f), eBr.get());
-    };
-    drawColoredEye(midX - 6.1f, leftCol);
-    drawColoredEye(midX + 1.9f, rightCol);
+    }
+
+    if (eyeA > 0.015f) {
+        bool lowBat = (batPct >= 1 && batPct <= 20 && !batChg);
+        D2D1_COLOR_F eyeCol = D2D1::ColorF(0.94f, 0.97f, 1.0f, eyeA);
+        D2D1_COLOR_F glowCol = D2D1::ColorF(0.45f, 0.78f, 1.0f, 0.20f * eyeA);
+        if (lowBat) {
+            bool crit = (batPct <= 15);
+            eyeCol = crit ? D2D1::ColorF(0.97f, 0.44f, 0.44f, eyeA) : D2D1::ColorF(0.98f, 0.72f, 0.18f, eyeA);
+            glowCol = D2D1::ColorF(eyeCol.r, eyeCol.g, eyeCol.b, 0.24f * eyeA);
+        } else if (batChg) {
+            eyeCol = D2D1::ColorF(0.28f, 0.88f, 0.64f, eyeA);
+            glowCol = D2D1::ColorF(0.28f, 0.88f, 0.64f, 0.22f * eyeA);
+        }
+
+        float eyeCx = ox + w * 0.5f + _eyeShiftX;
+        float eyeCy = oy + h * 0.5f + _eyeShiftY + 4.5f * (1.0f - m);
+
+        if (_mascotSleepy) {
+            float breath = 0.68f + 0.24f * (0.5f + 0.5f * std::sin(_mascotTick * 1.2f));
+            D2D1_COLOR_F sCol = D2D1::ColorF(eyeCol.r, eyeCol.g, eyeCol.b, eyeCol.a * breath);
+            if (ID2D1SolidColorBrush* sBr = _d2d.SolidBrush(sCol, 3)) {
+                for (float side : { -10.5f, 10.5f }) {
+                    winrt::com_ptr<ID2D1PathGeometry> arc;
+                    if (_d2d.BuildArcGeometry(eyeCx + side, eyeCy - 1.5f, 4.4f, 20.0f, 140.0f, arc) && arc) {
+                        DrawRoundStrokedGeometry(rt, _d2d.Factory(), arc.get(), sBr, 1.9f);
+                    }
+                }
+            }
+            if (_microFmt) {
+                if (ID2D1SolidColorBrush* zBr = _d2d.SolidBrush(D2D1::ColorF(eyeCol.r, eyeCol.g, eyeCol.b, 0.62f * eyeA * breath), 4)) {
+                    float zx = eyeCx + 21.0f;
+                    float zy = eyeCy - 6.0f - (breath - 0.68f) * 6.0f;
+                    rt->DrawTextW(L"z", 1, _microFmt.get(), D2D1::RectF(zx, zy - 6.0f, zx + 12.0f, zy + 6.0f), zBr);
+                }
+            }
+        } else if (_mascotHappy) {
+            if (ID2D1SolidColorBrush* hBr = _d2d.SolidBrush(eyeCol, 3)) {
+                for (float side : { -10.5f, 10.5f }) {
+                    winrt::com_ptr<ID2D1PathGeometry> arc;
+                    if (_d2d.BuildArcGeometry(eyeCx + side, eyeCy + 2.5f, 4.6f, 200.0f, 140.0f, arc) && arc) {
+                        DrawRoundStrokedGeometry(rt, _d2d.Factory(), arc.get(), hBr, 2.0f);
+                    }
+                }
+            }
+        } else {
+            float eyeW = 8.4f;
+            float eyeH = std::max(1.8f, 11.4f * _eyeScaleY);
+            float eyeR = std::min(eyeW * 0.5f, eyeH * 0.5f);
+            ID2D1SolidColorBrush* eBr = _d2d.SolidBrush(eyeCol, 3);
+            ID2D1SolidColorBrush* gBr = _d2d.SolidBrush(glowCol, 4);
+            ID2D1SolidColorBrush* glintBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.55f * eyeA), 5);
+
+            for (float side : { -10.5f, 10.5f }) {
+                float ex = eyeCx + side - eyeW * 0.5f;
+                float ey = eyeCy - eyeH * 0.5f;
+                if (gBr && _eyeScaleY > 0.35f) {
+                    rt->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(ex - 2.0f, ey - 1.6f, ex + eyeW + 2.0f, ey + eyeH + 1.6f), eyeR + 1.5f, eyeR + 1.5f),
+                        gBr);
+                }
+                if (eBr) {
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ex, ey, ex + eyeW, ey + eyeH), eyeR, eyeR), eBr);
+                }
+                if (glintBr && _eyeScaleY > 0.65f) {
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ex + 2.6f, ey + 2.8f), 1.3f, 1.3f), glintBr);
+                }
+            }
+            if (lowBat && _eyeScaleY > 0.5f && eBr) {
+                rt->DrawLine(D2D1::Point2F(eyeCx - 14.5f, eyeCy - 6.8f), D2D1::Point2F(eyeCx - 7.0f, eyeCy - 8.2f), eBr, 1.3f);
+                rt->DrawLine(D2D1::Point2F(eyeCx + 7.0f, eyeCy - 8.2f), D2D1::Point2F(eyeCx + 14.5f, eyeCy - 6.8f), eBr, 1.3f);
+            }
+        }
+    }
+
+    // Persistent subtle status dot (unread notification / pending todo) across both clock and mascot modes
+    if (hasNotif || showTodo) {
+        D2D1_COLOR_F dotCol = hasNotif
+            ? D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, alpha)
+            : D2D1::ColorF(0x34 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f, alpha);
+        if (ID2D1SolidColorBrush* dBr = _d2d.SolidBrush(dotCol, 13)) {
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ox + w - 15.0f, oy + h * 0.5f), 2.3f, 2.3f), dBr);
+        }
+    }
 }
 
 void NotchWindow::RenderNotificationPeek(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t) {
     D2D1_COLOR_F badgeFg = ResolveNotifBadgeColor(_peekNotif.appName, alpha);
     D2D1_COLOR_F badgeBg = D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, 0.16f * alpha);
 
-    winrt::com_ptr<ID2D1SolidColorBrush> whiteBrush, mutedBrush, iconBgBrush, closeBgBrush;
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), whiteBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.58f, 0.64f, 0.72f, alpha), mutedBrush.put());
-    rt->CreateSolidColorBrush(badgeBg, iconBgBrush.put());
+    ID2D1SolidColorBrush* whiteBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), 0);
+    ID2D1SolidColorBrush* mutedBrush = _d2d.SolidBrush(D2D1::ColorF(0.58f, 0.64f, 0.72f, alpha), 1);
+    ID2D1SolidColorBrush* iconBgBrush = _d2d.SolidBrush(badgeBg, 2);
 
     PushHit(_hits, ox, oy, w, h, "notif_peek_open");
 
     float bx = ox + 14.0f;
     float by = oy + (h - 26.0f) * 0.5f;
-    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 26.0f, by + 26.0f), 7.0f, 7.0f), iconBgBrush.get());
+    if (iconBgBrush) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 26.0f, by + 26.0f), 7.0f, 7.0f), iconBgBrush);
     DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabNotifications, bx + 6.5f, by + 6.5f, 13.0f, badgeFg, false, 1.35f);
 
     float tx = bx + 36.0f;
@@ -978,30 +1172,93 @@ void NotchWindow::RenderNotificationPeek(ID2D1DCRenderTarget* rt, float ox, floa
     std::wstring headline = Utf8ToWide(_peekNotif.appName + "  \xE2\x80\xA2  " + _peekNotif.title);
     std::wstring body = Utf8ToWide(_peekNotif.body.empty() ? _peekNotif.timeText : _peekNotif.body);
     if (_smallBoldLeftFmt && _smallLeftFmt) {
-        rt->DrawTextW(headline.c_str(), static_cast<UINT32>(headline.size()), _smallBoldLeftFmt.get(),
-            D2D1::RectF(tx, oy + 9.0f, tx + tw, oy + 26.0f), whiteBrush.get());
-        rt->DrawTextW(body.c_str(), static_cast<UINT32>(body.size()), _smallLeftFmt.get(),
-            D2D1::RectF(tx, oy + 26.0f, tx + tw, oy + h - 8.0f), mutedBrush.get());
+        if (whiteBrush) {
+            rt->DrawTextW(headline.c_str(), static_cast<UINT32>(headline.size()), _smallBoldLeftFmt.get(),
+                D2D1::RectF(tx, oy + 9.0f, tx + tw, oy + 26.0f), whiteBrush);
+        }
+        if (mutedBrush) {
+            rt->DrawTextW(body.c_str(), static_cast<UINT32>(body.size()), _smallLeftFmt.get(),
+                D2D1::RectF(tx, oy + 26.0f, tx + tw, oy + h - 8.0f), mutedBrush);
+        }
     }
 
     float dx = ox + w - 29.0f;
     float dy = oy + (h - 19.0f) * 0.5f;
     bool closeHov = IsPointInRect(_hoverDipX, _hoverDipY, dx - 2, dy - 2, 23, 23);
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (closeHov ? 0.16f : 0.08f) * alpha), closeBgBrush.put());
-    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(dx, dy, dx + 19.0f, dy + 19.0f), 9.5f, 9.5f), closeBgBrush.get());
+    if (ID2D1SolidColorBrush* closeBgBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (closeHov ? 0.16f : 0.08f) * alpha), 3)) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(dx, dy, dx + 19.0f, dy + 19.0f), 9.5f, 9.5f), closeBgBrush);
+    }
     DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CloseX, dx + 5.0f, dy + 5.0f, 9.0f,
                    D2D1::ColorF(0.85f, 0.88f, 0.94f, alpha), false, 1.35f);
     PushHit(_hits, dx - 2.0f, dy - 2.0f, 23.0f, 23.0f, "notif_peek_dismiss", _peekNotif.id);
 }
 
 void NotchWindow::RenderSystemOsdPeek(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t accentArgb) {
-    winrt::com_ptr<ID2D1SolidColorBrush> whiteBrush, valBrush, iconBgBrush, trackBrush, activeBrush;
     D2D1_COLOR_F acCol = ArgbToColorF(accentArgb, alpha);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, alpha), whiteBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.58f, 0.77f, 0.99f, alpha), valBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(acCol.r, acCol.g, acCol.b, 0.16f * alpha), iconBgBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.15f * alpha), trackBrush.put());
-    rt->CreateSolidColorBrush(_activeOsd.isMuted ? D2D1::ColorF(0.94f, 0.27f, 0.27f, alpha) : acCol, activeBrush.put());
+    ID2D1SolidColorBrush* whiteBrush = _d2d.SolidBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, alpha), 0);
+    ID2D1SolidColorBrush* valBrush = _d2d.SolidBrush(D2D1::ColorF(0.58f, 0.77f, 0.99f, alpha), 1);
+    ID2D1SolidColorBrush* iconBgBrush = _d2d.SolidBrush(D2D1::ColorF(acCol.r, acCol.g, acCol.b, 0.16f * alpha), 2);
+    ID2D1SolidColorBrush* trackBrush = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, 0.15f * alpha), 3);
+    ID2D1SolidColorBrush* activeBrush = _d2d.SolidBrush(_activeOsd.isMuted ? D2D1::ColorF(0.94f, 0.27f, 0.27f, alpha) : acCol, 4);
+
+    if (_activeOsd.kind == SystemOsdKind::DeviceBattery) {
+        DeviceCategory devCat = static_cast<DeviceCategory>(_activeOsd.deviceCategory);
+        D2D1_COLOR_F bCol = BatteryStatusColor(_activeOsd.percent, _activeOsd.isCharging, alpha);
+        ID2D1SolidColorBrush* dBg = _d2d.SolidBrush(D2D1::ColorF(bCol.r, bCol.g, bCol.b, 0.16f * alpha), 5);
+        ID2D1SolidColorBrush* dFg = _d2d.SolidBrush(bCol, 6);
+        ID2D1SolidColorBrush* subBr = _d2d.SolidBrush(D2D1::ColorF(0.62f, 0.66f, 0.74f, alpha), 7);
+        ID2D1SolidColorBrush* trBr = trackBrush;
+
+        PushHit(_hits, ox, oy, w, h, "osd_open_devices");
+
+        float ix = ox + 14.0f;
+        float iy = oy + (h - 28.0f) * 0.5f;
+        if (dBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 28.0f, iy + 28.0f), 8.0f, 8.0f), dBg);
+        DrawVectorIcon(rt, _d2d.Factory(), DeviceCategoryIcon(devCat), ix + 6.5f, iy + 6.5f, 15.0f, bCol, false, 1.35f);
+
+        float rx = ix + 37.0f;
+        float rightReserve = (_activeOsd.percent >= 0) ? 58.0f : 62.0f;
+        float rw = std::max(60.0f, (ox + w - rightReserve) - rx);
+        std::wstring lbl = Utf8ToWide(_activeOsd.label);
+        std::wstring sub = Utf8ToWide(_activeOsd.valueText);
+        if (_smallBoldLeftFmt && _smallLeftFmt) {
+            if (whiteBrush) {
+                rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), _smallBoldLeftFmt.get(),
+                    D2D1::RectF(rx, oy + 9.0f, rx + rw, oy + 26.0f), whiteBrush);
+            }
+            rt->DrawTextW(sub.c_str(), static_cast<UINT32>(sub.size()), _smallLeftFmt.get(),
+                D2D1::RectF(rx, oy + 26.0f, rx + rw, oy + h - 8.0f),
+                _activeOsd.isActive ? (subBr ? subBr : whiteBrush) : (dFg ? dFg : whiteBrush));
+        }
+
+        if (_activeOsd.percent >= 0) {
+            float rCx = ox + w - 28.0f;
+            float rCy = oy + h * 0.5f;
+            float rRad = 13.0f;
+            if (trBr) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), rRad, rRad), trBr, 2.5f);
+            float ratio = std::clamp(_activeOsd.percent / 100.0f, 0.03f, 1.0f);
+            winrt::com_ptr<ID2D1PathGeometry> arc;
+            if (dFg && _d2d.BuildArcGeometry(rCx, rCy, rRad, -90.0f, std::min(359.7f, ratio * 359.8f), arc) && arc) {
+                DrawRoundStrokedGeometry(rt, _d2d.Factory(), arc.get(), dFg, 2.5f);
+            }
+            wchar_t pBuf[12]{};
+            std::swprintf(pBuf, 12, L"%d%%", _activeOsd.percent);
+            IDWriteTextFormat* pf = _centeredSmallFmt ? _centeredSmallFmt.get() : _microFmt.get();
+            if (pf && whiteBrush) {
+                rt->DrawTextW(pBuf, static_cast<UINT32>(wcslen(pBuf)), pf,
+                    D2D1::RectF(rCx - 16.0f, rCy - 9.0f, rCx + 16.0f, rCy + 9.0f), whiteBrush);
+            }
+        } else {
+            float px = ox + w - 54.0f;
+            float py = oy + (h - 19.0f) * 0.5f;
+            if (dBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(px, py, px + 40.0f, py + 19.0f), 9.5f, 9.5f), dBg);
+            IDWriteTextFormat* pf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
+            if (pf && dFg) {
+                rt->DrawTextW(L"Aktif", 5, pf, D2D1::RectF(px, py, px + 40.0f, py + 19.0f), dFg);
+            }
+        }
+        return;
+    }
 
     VectorIconId iconId = VectorIconId::SpeakerOn;
     if (_activeOsd.kind == SystemOsdKind::Volume) iconId = _activeOsd.isMuted ? VectorIconId::SpeakerOff : VectorIconId::SpeakerOn;
@@ -1011,7 +1268,7 @@ void NotchWindow::RenderSystemOsdPeek(ID2D1DCRenderTarget* rt, float ox, float o
 
     float ix = ox + 13.0f;
     float iy = oy + (h - 26.0f) * 0.5f;
-    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 26.0f, iy + 26.0f), 7.0f, 7.0f), iconBgBrush.get());
+    if (iconBgBrush) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, iy, ix + 26.0f, iy + 26.0f), 7.0f, 7.0f), iconBgBrush);
     DrawVectorIcon(rt, _d2d.Factory(), iconId, ix + 6.5f, iy + 6.5f, 13.0f,
                    _activeOsd.isMuted ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha) : D2D1::ColorF(0.58f, 0.77f, 0.99f, alpha),
                    _activeOsd.kind == SystemOsdKind::Power, 1.35f);
@@ -1026,50 +1283,129 @@ void NotchWindow::RenderSystemOsdPeek(ID2D1DCRenderTarget* rt, float ox, float o
 
     if (_activeOsd.isInteractiveSlider) {
         if (_smallBoldLeftFmt && _smallRightFmt) {
-            rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), _smallBoldLeftFmt.get(),
-                D2D1::RectF(rx, oy + 7.0f, rx + rw - 48.0f, oy + 23.0f), whiteBrush.get());
-            rt->DrawTextW(val.c_str(), static_cast<UINT32>(val.size()), _smallRightFmt.get(),
-                D2D1::RectF(rx + rw - 54.0f, oy + 7.0f, rx + rw, oy + 23.0f), valBrush.get());
+            if (whiteBrush) rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), _smallBoldLeftFmt.get(),
+                D2D1::RectF(rx, oy + 7.0f, rx + rw - 48.0f, oy + 23.0f), whiteBrush);
+            if (valBrush) rt->DrawTextW(val.c_str(), static_cast<UINT32>(val.size()), _smallRightFmt.get(),
+                D2D1::RectF(rx + rw - 54.0f, oy + 7.0f, rx + rw, oy + 23.0f), valBrush);
         }
         float sy = oy + 29.0f;
         float barH = 5.0f;
         float ratio = std::clamp(_activeOsd.percent / 100.0f, 0.0f, 1.0f);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rx, sy, rx + rw, sy + barH), 2.5f, 2.5f), trackBrush.get());
-        if (ratio > 0.005f) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rx, sy, rx + rw * ratio, sy + barH), 2.5f, 2.5f), activeBrush.get());
+        if (trackBrush) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rx, sy, rx + rw, sy + barH), 2.5f, 2.5f), trackBrush);
+        if (ratio > 0.005f && activeBrush) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rx, sy, rx + rw * ratio, sy + barH), 2.5f, 2.5f), activeBrush);
         }
         PushHit(_hits, rx - 4.0f, sy - 8.0f, rw + 8.0f, 20.0f, "osd_slider");
     } else {
         if (_smallBoldLeftFmt && _smallRightFmt) {
-            rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), _smallBoldLeftFmt.get(),
-                D2D1::RectF(rx, oy, rx + rw - 70.0f, oy + h), whiteBrush.get());
-            rt->DrawTextW(val.c_str(), static_cast<UINT32>(val.size()), _smallRightFmt.get(),
-                D2D1::RectF(rx + rw - 74.0f, oy, rx + rw, oy + h), valBrush.get());
+            if (whiteBrush) rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), _smallBoldLeftFmt.get(),
+                D2D1::RectF(rx, oy, rx + rw - 70.0f, oy + h), whiteBrush);
+            if (valBrush) rt->DrawTextW(val.c_str(), static_cast<UINT32>(val.size()), _smallRightFmt.get(),
+                D2D1::RectF(rx + rw - 74.0f, oy, rx + rw, oy + h), valBrush);
         }
     }
 }
 
 void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t accentArgb) {
-    winrt::com_ptr<ID2D1SolidColorBrush> whiteBrush, mutedBrush, dimBrush, accentBrush, greenBrush, redBrush, amberBrush, trackBrush, hoverBrush;
     D2D1_COLOR_F acCol = ArgbToColorF(accentArgb, alpha);
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), whiteBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.66f, 0.74f, alpha), mutedBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f * alpha), dimBrush.put());
-    rt->CreateSolidColorBrush(acCol, accentBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha), greenBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha), redBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.62f, 0.04f, alpha), amberBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.13f * alpha), trackBrush.put());
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * alpha), hoverBrush.put());
+    ID2D1SolidColorBrush* whiteBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), 0);
+    ID2D1SolidColorBrush* mutedBrush = _d2d.SolidBrush(D2D1::ColorF(0.62f, 0.66f, 0.74f, alpha), 1);
 
-    // Circular < and > buttons (1:1 MainWindow.xaml NusaNavArrowButtonStyle + Screenshots 4-12)
-    float midY = oy + (h - 22.0f) * 0.5f;
+    // =========================================================================
+    // BAND 1: TOP STATUS STRIP (Tab Title | Mini Battery + Date/Time | Pin)
+    // =========================================================================
+    const std::string& activeKey = CurrentTabKey();
+    float barY = oy + 6.0f;
+    float barH = 22.0f;
+
+    std::wstring tabTitle = TabDisplayTitle(activeKey);
+    IDWriteTextFormat* hdrTitleFmt = _titleLeftFmt ? _titleLeftFmt.get() : _smallBoldLeftFmt.get();
+    if (hdrTitleFmt) {
+        if (_tabAnimActive && !_prevTabKey.empty() && _prevTabKey != activeKey) {
+            float pAlpha = static_cast<float>(std::clamp(_tabAnim, 0.0, 1.0));
+            float pMotion = static_cast<float>(std::clamp(_tabAnim, 0.0, 1.10));
+            float outA = alpha * std::clamp(1.0f - pAlpha * 1.5f, 0.0f, 1.0f);
+            float inA = alpha * std::clamp((pAlpha - 0.10f) / 0.90f, 0.0f, 1.0f);
+            float dirF = static_cast<float>(_tabTransitionDir);
+            std::wstring prevTitle = TabDisplayTitle(_prevTabKey);
+
+            rt->PushAxisAlignedClip(D2D1::RectF(ox + 18.0f, barY, ox + 126.0f, barY + barH), D2D1_ANTIALIAS_MODE_ALIASED);
+            if (outA > 0.02f) {
+                float dxOut = -dirF * 12.0f * pAlpha;
+                if (ID2D1SolidColorBrush* ob = _d2d.SolidBrush(D2D1::ColorF(0.62f, 0.66f, 0.74f, outA), 9)) {
+                    rt->DrawTextW(prevTitle.c_str(), static_cast<UINT32>(prevTitle.size()), hdrTitleFmt,
+                        D2D1::RectF(ox + 20.0f + dxOut, barY, ox + 120.0f + dxOut, barY + barH), ob);
+                }
+            }
+            if (inA > 0.02f) {
+                float dxIn = dirF * 12.0f * (1.0f - pMotion);
+                if (ID2D1SolidColorBrush* ib = _d2d.SolidBrush(D2D1::ColorF(0.62f, 0.66f, 0.74f, inA), 10)) {
+                    rt->DrawTextW(tabTitle.c_str(), static_cast<UINT32>(tabTitle.size()), hdrTitleFmt,
+                        D2D1::RectF(ox + 20.0f + dxIn, barY, ox + 120.0f + dxIn, barY + barH), ib);
+                }
+            }
+            rt->PopAxisAlignedClip();
+        } else if (mutedBrush) {
+            rt->DrawTextW(tabTitle.c_str(), static_cast<UINT32>(tabTitle.size()), hdrTitleFmt,
+                D2D1::RectF(ox + 20.0f, barY, ox + 120.0f, barY + barH), mutedBrush);
+        }
+    }
+
+    // Center live status pill: Mini Laptop Battery Ring + Date + Bold Time (cached per minute)
+    SYSTEMTIME stCur{};
+    GetLocalTime(&stCur);
+    if (_cachedStatusMinute != stCur.wMinute || _cachedStatusDate.empty()) {
+        _cachedStatusMinute = stCur.wMinute;
+        FormatStatusDateTime(_cachedStatusDate, _cachedStatusTime);
+        _cachedStatusDateW = static_cast<float>(MeasureTextWidthDip(WideToUtf8(_cachedStatusDate), _smallLeftFmt.get(), 140.0));
+        _cachedStatusTimeW = static_cast<float>(MeasureTextWidthDip(WideToUtf8(_cachedStatusTime), hdrTitleFmt, 60.0));
+    }
+    const std::wstring& statusDate = _cachedStatusDate;
+    const std::wstring& statusTime = _cachedStatusTime;
+    float dateW = _cachedStatusDateW;
+    float timeW = _cachedStatusTimeW;
+    float totalStatusW = 16.0f + dateW + 6.0f + timeW;
+    float statusX = ox + (w - totalStatusW) * 0.5f;
+    float statusCy = barY + barH * 0.5f;
+
+    DrawMiniBatteryRing(rt, _d2d, statusX + 6.5f, statusCy, 5.5f, _laptopBatt.batteryPercent, _laptopBatt.isCharging, alpha);
+    if (_smallLeftFmt && mutedBrush) {
+        rt->DrawTextW(statusDate.c_str(), static_cast<UINT32>(statusDate.size()), _smallLeftFmt.get(),
+            D2D1::RectF(statusX + 16.0f, barY, statusX + 16.0f + dateW + 4.0f, barY + barH), mutedBrush);
+    }
+    if (hdrTitleFmt && whiteBrush) {
+        rt->DrawTextW(statusTime.c_str(), static_cast<UINT32>(statusTime.size()), hdrTitleFmt,
+            D2D1::RectF(statusX + 16.0f + dateW + 5.0f, barY, statusX + totalStatusW + 6.0f, barY + barH), whiteBrush);
+    }
+    PushHit(_hits, statusX - 4.0f, barY, totalStatusW + 10.0f, barH, "select_devices_tab");
+
+    // Top-Right Circular Discreet Pin Button
+    float pinX = ox + w - 34.0f;
+    float pinY = barY + 2.0f;
+    bool pinHov = IsPointInRect(_hoverDipX, _hoverDipY, pinX, pinY, 20.0f, 18.0f);
+    if (ID2D1SolidColorBrush* pBg = _d2d.SolidBrush(
+            _isPinned ? D2D1::ColorF(acCol.r, acCol.g, acCol.b, 0.24f * alpha)
+                      : D2D1::ColorF(1.0f, 1.0f, 1.0f, (pinHov ? 0.16f : 0.08f) * alpha), 9)) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(pinX, pinY, pinX + 20, pinY + 18), 9.0f, 9.0f), pBg);
+    }
+    DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::Pin, pinX + 5.0f, pinY + 4.0f, 10.0f,
+                   _isPinned ? acCol : D2D1::ColorF(0.80f, 0.84f, 0.89f, alpha), _isPinned, 1.25f);
+    PushHit(_hits, pinX - 2, pinY - 2, 24, 22, "toggle_pin");
+
+    // =========================================================================
+    // BAND 2: SPACIOUS CONTENT AREA & SIDE ARROWS (Anchored to base height)
+    // =========================================================================
+    float cx = ox + 38.0f;
+    float cy = oy + 30.0f;
+    float cw = std::max(100.0f, w - 76.0f);
+    float baseContentH = std::max(48.0f, static_cast<float>(_settings.expandedHeight) - 52.0f);
+    float ch = std::min(baseContentH, std::max(48.0f, h - 50.0f));
+
+    float midY = cy + (ch - 22.0f) * 0.5f;
     float prevX = ox + 10.0f;
     bool prevHov = IsPointInRect(_hoverDipX, _hoverDipY, prevX, midY, 22.0f, 22.0f);
-    {
-        winrt::com_ptr<ID2D1SolidColorBrush> cBg;
-        rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (prevHov ? 0.22f : 0.11f) * alpha), cBg.put());
-        if (cBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(prevX, midY, prevX + 22, midY + 22), 11.0f, 11.0f), cBg.get());
+    if (ID2D1SolidColorBrush* cBg = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (prevHov ? 0.22f : 0.11f) * alpha), 9)) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(prevX, midY, prevX + 22, midY + 22), 11.0f, 11.0f), cBg);
     }
     DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::ChevronLeft, prevX + 5.0f, midY + 5.0f, 12.0f,
                    D2D1::ColorF(1, 1, 1, (prevHov ? 1.0f : 0.88f) * alpha), false, 1.8f);
@@ -1077,40 +1413,33 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
 
     float nextX = ox + w - 32.0f;
     bool nextHov = IsPointInRect(_hoverDipX, _hoverDipY, nextX, midY, 22.0f, 22.0f);
-    {
-        winrt::com_ptr<ID2D1SolidColorBrush> cBg;
-        rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (nextHov ? 0.22f : 0.11f) * alpha), cBg.put());
-        if (cBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(nextX, midY, nextX + 22, midY + 22), 11.0f, 11.0f), cBg.get());
+    if (ID2D1SolidColorBrush* cBg = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (nextHov ? 0.22f : 0.11f) * alpha), 9)) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(nextX, midY, nextX + 22, midY + 22), 11.0f, 11.0f), cBg);
     }
     DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::ChevronRight, nextX + 5.0f, midY + 5.0f, 12.0f,
                    D2D1::ColorF(1, 1, 1, (nextHov ? 1.0f : 0.88f) * alpha), false, 1.8f);
     PushHit(_hits, nextX, midY, 22.0f, 22.0f, "next_tab");
 
-    // Top-Right Circular Discreet Pin Button
-    float pinX = ox + w - 31.0f;
-    float pinY = oy + 6.0f;
-    bool pinHov = IsPointInRect(_hoverDipX, _hoverDipY, pinX, pinY, 20.0f, 18.0f);
-    {
-        winrt::com_ptr<ID2D1SolidColorBrush> pBg;
-        rt->CreateSolidColorBrush(_isPinned ? D2D1::ColorF(acCol.r, acCol.g, acCol.b, 0.24f * alpha)
-                                            : D2D1::ColorF(1.0f, 1.0f, 1.0f, (pinHov ? 0.16f : 0.08f) * alpha), pBg.put());
-        if (pBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(pinX, pinY, pinX + 20, pinY + 18), 9.0f, 9.0f), pBg.get());
-    }
-    DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::Pin, pinX + 5.0f, pinY + 4.0f, 10.0f,
-                   _isPinned ? acCol : D2D1::ColorF(0.80f, 0.84f, 0.89f, alpha), _isPinned, 1.25f);
-    PushHit(_hits, pinX - 2, pinY - 2, 24, 22, "toggle_pin");
-
-    // Spacious Centered ModuleHost matching MainWindow.xaml Margin="38, 8, 38, 24"
-    float cx = ox + 38.0f;
-    float cy = oy + 8.0f;
-    float cw = std::max(100.0f, w - 76.0f);
-    float ch = std::max(40.0f, h - 34.0f);
-    const std::string& activeKey = CurrentTabKey();
-
     rt->PushAxisAlignedClip(D2D1::RectF(cx - 2.0f, cy - 2.0f, cx + cw + 2.0f, cy + ch + 2.0f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
+    auto renderTabBody = [&](const std::string& activeKey, float alpha, float slideDx, bool recordHits) {
+        D2D1_COLOR_F acCol = ArgbToColorF(accentArgb, alpha);
+        ID2D1SolidColorBrush* whiteBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), 0);
+        ID2D1SolidColorBrush* mutedBrush = _d2d.SolidBrush(D2D1::ColorF(0.62f, 0.66f, 0.74f, alpha), 1);
+        ID2D1SolidColorBrush* dimBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f * alpha), 2);
+        ID2D1SolidColorBrush* accentBrush = _d2d.SolidBrush(acCol, 3);
+        ID2D1SolidColorBrush* greenBrush = _d2d.SolidBrush(D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha), 4);
+        ID2D1SolidColorBrush* redBrush = _d2d.SolidBrush(D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha), 5);
+        ID2D1SolidColorBrush* amberBrush = _d2d.SolidBrush(D2D1::ColorF(0.96f, 0.62f, 0.04f, alpha), 6);
+        ID2D1SolidColorBrush* trackBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.13f * alpha), 7);
+        ID2D1SolidColorBrush* hoverBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * alpha), 8);
+
+        size_t hitStart = _hits.size();
+        bool hasTransform = std::abs(slideDx) > 0.05f;
+        if (hasTransform) rt->SetTransform(D2D1::Matrix3x2F::Translation(slideDx, 0.0f));
+
     // =========================================================================
-    // 1. TAB MUSIC & LYRICS (OverviewView.xaml 1:1 — Frameless Lyrics Drawer)
+    // 1. TAB MUSIC & LYRICS (Frameless Lyrics Drawer)
     // =========================================================================
     if (activeKey == "TabMusic") {
         const std::string& style = _settings.musicViewStyle;
@@ -1121,12 +1450,12 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         if (!_mediaState.hasSession) {
             float vy = cy + (ch - 50.0f) * 0.5f;
             float ax = cx + 10.0f;
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ax, vy, ax + 46, vy + 46), 9, 9), trackBrush.get());
-            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(ax + 23, vy + 23), 16, 16), trackBrush.get(), 1.0f);
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ax + 23, vy + 23), 6, 6), accentBrush.get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ax, vy, ax + 46, vy + 46), 9, 9), trackBrush);
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(ax + 23, vy + 23), 16, 16), trackBrush, 1.0f);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ax + 23, vy + 23), 6, 6), accentBrush);
             if (_smallBoldLeftFmt && _smallLeftFmt) {
-                rt->DrawTextW(L"Tidak ada media", 15, _smallBoldLeftFmt.get(), D2D1::RectF(ax + 56, vy + 7, cx + cw - 4, vy + 25), whiteBrush.get());
-                rt->DrawTextW(L"Putar musik dari Spotify, YouTube, atau Browser", 46, _smallLeftFmt.get(), D2D1::RectF(ax + 56, vy + 24, cx + cw - 4, vy + 44), mutedBrush.get());
+                rt->DrawTextW(L"Tidak ada media", 15, _smallBoldLeftFmt.get(), D2D1::RectF(ax + 56, vy + 7, cx + cw - 4, vy + 25), whiteBrush);
+                rt->DrawTextW(L"Putar musik dari Spotify, YouTube, atau Browser", 46, _smallLeftFmt.get(), D2D1::RectF(ax + 56, vy + 24, cx + cw - 4, vy + 44), mutedBrush);
             }
         } else {
             double posSec = _mediaState.GetEstimatedPositionSec();
@@ -1139,12 +1468,12 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             if (artBmp) {
                 DrawRoundedBitmap(rt, artBmp.get(), cx, blockY, artSize, artSize, 9.0f, alpha);
             } else {
-                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, blockY, cx + artSize, blockY + artSize), 9, 9), trackBrush.get());
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, blockY, cx + artSize, blockY + artSize), 9, 9), trackBrush);
                 float vcx = cx + artSize * 0.5f;
                 float vcy = blockY + artSize * 0.5f;
-                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(vcx, vcy), artSize * 0.36f, artSize * 0.36f), trackBrush.get(), 1.0f);
-                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(vcx, vcy), artSize * 0.22f, artSize * 0.22f), trackBrush.get(), 1.0f);
-                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(vcx, vcy), 6.0f, 6.0f), accentBrush.get());
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(vcx, vcy), artSize * 0.36f, artSize * 0.36f), trackBrush, 1.0f);
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(vcx, vcy), artSize * 0.22f, artSize * 0.22f), trackBrush, 1.0f);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(vcx, vcy), 6.0f, 6.0f), accentBrush);
                 DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabMusic, vcx - 4.0f, vcy - 4.0f, 8.0f, D2D1::ColorF(1, 1, 1, alpha), false, 1.2f);
             }
 
@@ -1155,11 +1484,11 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             std::wstring artist = Utf8ToWide(_mediaState.artist.empty() ? _mediaState.sourceAppId : _mediaState.artist);
             if (_smallBoldLeftFmt) {
                 rt->DrawTextW(title.c_str(), static_cast<UINT32>(title.size()), _smallBoldLeftFmt.get(),
-                    D2D1::RectF(tx, blockY + 4.0f, tx + tw, blockY + 23.0f), whiteBrush.get());
+                    D2D1::RectF(tx, blockY + 4.0f, tx + tw, blockY + 23.0f), whiteBrush);
             }
             if (_smallLeftFmt && !artist.empty()) {
                 rt->DrawTextW(artist.c_str(), static_cast<UINT32>(artist.size()), _smallLeftFmt.get(),
-                    D2D1::RectF(tx, blockY + 23.0f, tx + tw, blockY + 39.0f), mutedBrush.get());
+                    D2D1::RectF(tx, blockY + 23.0f, tx + tw, blockY + 39.0f), mutedBrush);
             }
 
             // Scrubber Bar row
@@ -1169,17 +1498,17 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             if (_microFmt) {
                 std::wstring tPos = FormatSecondsClock(posSec);
                 std::wstring tDur = FormatSecondsClock(durSec);
-                rt->DrawTextW(tPos.c_str(), static_cast<UINT32>(tPos.size()), _microFmt.get(), D2D1::RectF(cx, scrY - 4, barX - 4, scrY + 8), mutedBrush.get());
-                rt->DrawTextW(tDur.c_str(), static_cast<UINT32>(tDur.size()), _microFmt.get(), D2D1::RectF(barX + barW + 4, scrY - 4, leftW + cx, scrY + 8), mutedBrush.get());
+                rt->DrawTextW(tPos.c_str(), static_cast<UINT32>(tPos.size()), _microFmt.get(), D2D1::RectF(cx, scrY - 4, barX - 4, scrY + 8), mutedBrush);
+                rt->DrawTextW(tDur.c_str(), static_cast<UINT32>(tDur.size()), _microFmt.get(), D2D1::RectF(barX + barW + 4, scrY - 4, leftW + cx, scrY + 8), mutedBrush);
             }
             float pct = (durSec > 0.5) ? std::clamp(static_cast<float>(posSec / durSec), 0.0f, 1.0f) : 0.0f;
             bool barHov = IsPointInRect(_hoverDipX, _hoverDipY, barX - 2, scrY - 6, barW + 4, 15);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, scrY, barX + barW, scrY + 3.0f), 1.5f, 1.5f), trackBrush.get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, scrY, barX + barW, scrY + 3.0f), 1.5f, 1.5f), trackBrush);
             if (pct > 0.005f) {
                 float fillEnd = barX + barW * pct;
-                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, scrY, fillEnd, scrY + 3.0f), 1.5f, 1.5f), whiteBrush.get());
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, scrY, fillEnd, scrY + 3.0f), 1.5f, 1.5f), whiteBrush);
                 if (barHov || _draggingSliderAction == "music_seek") {
-                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fillEnd, scrY + 1.5f), 4.0f, 4.0f), whiteBrush.get());
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fillEnd, scrY + 1.5f), 4.0f, 4.0f), whiteBrush);
                 }
             }
             PushHit(_hits, barX - 2, scrY - 6, barW + 4, 15, "music_seek");
@@ -1189,14 +1518,14 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             {
                 bool lyrHov = IsPointInRect(_hoverDipX, _hoverDipY, cx, ctrlY + 1, 22, 22);
                 if (showLyricsCol || lyrHov) {
-                    winrt::com_ptr<ID2D1SolidColorBrush> lbg;
-                    rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (lyrHov ? 0.16f : 0.09f) * alpha), lbg.put());
-                    if (lbg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, ctrlY + 1, cx + 22, ctrlY + 23), 11, 11), lbg.get());
+                    if (auto* lbg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (lyrHov ? 0.16f : 0.09f) * alpha), 9)) {
+                        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, ctrlY + 1, cx + 22, ctrlY + 23), 11, 11), lbg);
+                    }
                 }
                 DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::LyricsBubble, cx + 3.5f, ctrlY + 5.0f, 15.0f,
                                D2D1::ColorF(1, 1, 1, (showLyricsCol ? 0.96f : 0.55f) * alpha), showLyricsCol, 1.25f);
                 if (!_lyricsResult.lines.empty()) {
-                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 18.5f, ctrlY + 4.5f), 2.3f, 2.3f), accentBrush.get());
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 18.5f, ctrlY + 4.5f), 2.3f, 2.3f), accentBrush);
                 }
                 PushHit(_hits, cx, ctrlY, 22, 24, "music_toggle_lyrics");
             }
@@ -1206,19 +1535,19 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             bool plHov = IsPointInRect(_hoverDipX, _hoverDipY, ctrlCx - 13, ctrlY - 2, 26, 26);
             bool nHov = IsPointInRect(_hoverDipX, _hoverDipY, ctrlCx + 20, ctrlY, 22, 22);
 
-            if (pHov) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ctrlCx - 42, ctrlY, ctrlCx - 20, ctrlY + 22), 11, 11), hoverBrush.get());
+            if (pHov) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ctrlCx - 42, ctrlY, ctrlCx - 20, ctrlY + 22), 11, 11), hoverBrush);
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::MediaPrev, ctrlCx - 37.5f, ctrlY + 4.5f, 13.0f, D2D1::ColorF(1, 1, 1, alpha), true);
             PushHit(_hits, ctrlCx - 42, ctrlY, 22, 22, "music_prev");
 
             // Crisp pure white circular Play/Pause with jet-black glyph
-            winrt::com_ptr<ID2D1SolidColorBrush> circleBg;
-            rt->CreateSolidColorBrush(D2D1::ColorF(plHov ? 0.92f : 1.0f, plHov ? 0.92f : 1.0f, plHov ? 0.92f : 1.0f, alpha), circleBg.put());
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ctrlCx, ctrlY + 11.0f), 13.0f, 13.0f), circleBg.get());
+            if (auto* circleBg = _d2d.SolidBrush(D2D1::ColorF(plHov ? 0.92f : 1.0f, plHov ? 0.92f : 1.0f, plHov ? 0.92f : 1.0f, alpha), 9)) {
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ctrlCx, ctrlY + 11.0f), 13.0f, 13.0f), circleBg);
+            }
             DrawVectorIcon(rt, _d2d.Factory(), _mediaState.isPlaying ? VectorIconId::MediaPause : VectorIconId::MediaPlay,
                            ctrlCx - 5.5f, ctrlY + 5.5f, 11.0f, D2D1::ColorF(0, 0, 0, alpha), true);
             PushHit(_hits, ctrlCx - 13, ctrlY - 2, 26, 26, "music_playpause");
 
-            if (nHov) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ctrlCx + 20, ctrlY, ctrlCx + 42, ctrlY + 22), 11, 11), hoverBrush.get());
+            if (nHov) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ctrlCx + 20, ctrlY, ctrlCx + 42, ctrlY + 22), 11, 11), hoverBrush);
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::MediaNext, ctrlCx + 24.5f, ctrlY + 4.5f, 13.0f, D2D1::ColorF(1, 1, 1, alpha), true);
             PushHit(_hits, ctrlCx + 20, ctrlY, 22, 22, "music_next");
 
@@ -1232,15 +1561,15 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                         float bx = meqX + b * 3.6f;
                         rt->FillRoundedRectangle(
                             D2D1::RoundedRect(D2D1::RectF(bx, meqMidY - bh * 0.5f, bx + 1.8f, meqMidY + bh * 0.5f), 0.9f, 0.9f),
-                            whiteBrush.get());
+                            whiteBrush);
                     }
                 }
             }
 
-            // Crisp 1px vertical divider matching OverviewView.xaml L230 (#1FFFFFFF, height 84)
+            // Crisp 1px vertical divider (#1FFFFFFF, height 84)
             if (isSplitLyrics) {
                 float divTop = cy + std::max(4.0f, (ch - 84.0f) * 0.5f);
-                rt->FillRectangle(D2D1::RectF(cx + leftW + 5.0f, divTop, cx + leftW + 6.0f, divTop + std::min(84.0f, ch - 8.0f)), trackBrush.get());
+                rt->FillRectangle(D2D1::RectF(cx + leftW + 5.0f, divTop, cx + leftW + 6.0f, divTop + std::min(84.0f, ch - 8.0f)), trackBrush);
             }
 
             // FRAMELESS Lyrics Drawer (only when lyrics exist OR user pressed Show Lyrics; no source badge or status clutter)
@@ -1253,17 +1582,17 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     if (!isSplitLyrics) {
                         FillGlassCard(rt, lx, ly, lw, lh, 8.0f, false, alpha);
                         if (_lyricsResult.isLoading && _subFmt) {
-                            rt->DrawTextW(L"Mencari lirik...", 16, _subFmt.get(), D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), mutedBrush.get());
+                            rt->DrawTextW(L"Mencari lirik...", 16, _subFmt.get(), D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), mutedBrush);
                         } else if (_lyricsResult.lines.empty() && _subFmt) {
                             rt->DrawTextW(_lyricsResult.notFound ? L"Lirik tidak tersedia" : L"Menunggu lirik...", 19, _subFmt.get(),
-                                D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), mutedBrush.get());
+                                D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), mutedBrush);
                         } else {
                             int actIdx = _lyricsResult.isSynced ? LyricsService::FindActiveLineIndex(_lyricsResult.lines, posSec) : 0;
                             int showIdx = std::clamp(actIdx, 0, static_cast<int>(_lyricsResult.lines.size()) - 1);
                             std::wstring txt = Utf8ToWide(_lyricsResult.lines[showIdx].text);
                             if (_smallBoldLeftFmt) {
                                 rt->DrawTextW(txt.c_str(), static_cast<UINT32>(txt.size()), _smallBoldLeftFmt.get(),
-                                    D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), whiteBrush.get());
+                                    D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), whiteBrush);
                             }
                         }
                     } else {
@@ -1273,11 +1602,11 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                         float bodyH = std::max(16.0f, lh - 2.0f);
 
                         if (_lyricsResult.isLoading && _subFmt) {
-                            rt->DrawTextW(L"Mencari lirik lagu...", 21, _subFmt.get(), D2D1::RectF(lx, bodyY, lx + lw, bodyY + bodyH), mutedBrush.get());
+                            rt->DrawTextW(L"Mencari lirik lagu...", 21, _subFmt.get(), D2D1::RectF(lx, bodyY, lx + lw, bodyY + bodyH), mutedBrush);
                         } else if (_lyricsResult.lines.empty() && _subFmt) {
                             rt->DrawTextW(_lyricsResult.notFound ? L"Lirik tidak ditemukan." : L"Putar lagu untuk melihat lirik.",
                                           _lyricsResult.notFound ? 22 : 30, _subFmt.get(),
-                                          D2D1::RectF(lx, bodyY, lx + lw, bodyY + bodyH), mutedBrush.get());
+                                          D2D1::RectF(lx, bodyY, lx + lw, bodyY + bodyH), mutedBrush);
                             float retX = lx + lw - 20.0f;
                             float retY = ly;
                             bool retHov = IsPointInRect(_hoverDipX, _hoverDipY, retX, retY, 18, 17);
@@ -1313,20 +1642,19 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                                 IDWriteTextFormat* fmt = isAct
                                     ? (_lyricActiveFmt ? _lyricActiveFmt.get() : _smallBoldLeftFmt.get())
                                     : _smallLeftFmt.get();
-                                winrt::com_ptr<ID2D1SolidColorBrush> lFg;
-                                if (!isAct) {
-                                    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (isHov ? 0.85f : 0.44f) * alpha), lFg.put());
-                                }
+                                ID2D1SolidColorBrush* lFg = !isAct
+                                    ? _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (isHov ? 0.85f : 0.44f) * alpha), 9)
+                                    : nullptr;
                                 if (fmt) {
                                     float textRight = lx + lw - (isHov ? 42.0f : 6.0f);
                                     rt->DrawTextW(ltxt.c_str(), static_cast<UINT32>(ltxt.size()), fmt,
                                         D2D1::RectF(lx + 1.0f, ry, textRight, ry + lineH),
-                                        isAct ? whiteBrush.get() : (lFg ? lFg.get() : dimBrush.get()));
+                                        isAct ? whiteBrush : (lFg ? lFg : dimBrush));
                                 }
                                 if (isHov && _microFmt) {
                                     std::wstring ts = L"\x25B6 " + FormatSecondsClock(_lyricsResult.lines[i].timestampSec);
                                     rt->DrawTextW(ts.c_str(), static_cast<UINT32>(ts.size()), _microFmt.get(),
-                                        D2D1::RectF(lx + lw - 41.0f, ry + 4.0f, lx + lw - 4.0f, ry + lineH), accentBrush.get());
+                                        D2D1::RectF(lx + lw - 41.0f, ry + 4.0f, lx + lw - 4.0f, ry + lineH), accentBrush);
                                 }
                                 if (_lyricsResult.isSynced) {
                                     float clipTop = std::max(bodyY, ry);
@@ -1354,7 +1682,287 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         }
     }
     // =========================================================================
-    // 2. TAB SYSTEM MONITOR (SystemStatsView.xaml 1:1 — Pure 4 Cards w/ Severity & Dots)
+    // 1B. TAB DEVICES & BATTERY (Universal Multi-Transport Battery Monitor)
+    // =========================================================================
+    else if (activeKey == "TabDevices") {
+        std::vector<DeviceBatteryInfo> devs = _deviceList;
+        if (devs.empty()) devs.push_back(_laptopBatt.id.empty() ? DeviceBatteryService::ReadLaptopBatterySync() : _laptopBatt);
+
+        // Header Row: Title + Count | [Refresh] [Bluetooth]
+        IDWriteTextFormat* hdrFmt = _titleLeftFmt ? _titleLeftFmt.get() : _smallBoldLeftFmt.get();
+        if (hdrFmt) {
+            rt->DrawTextW(L"Perangkat Terhubung", 19, hdrFmt, D2D1::RectF(cx + 2, cy, cx + 165.0f, cy + 18.0f), whiteBrush);
+        }
+        {
+            wchar_t cntBuf[16]{};
+            swprintf_s(cntBuf, L"%zu", devs.size());
+            float bx = cx + 132.0f;
+            auto* bBg = _d2d.SolidBrush(D2D1::ColorF(acCol.r, acCol.g, acCol.b, 0.16f * alpha), 9);
+            auto* bFg = _d2d.SolidBrush(acCol, 10);
+            if (bBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, cy + 2.0f, bx + 20.0f, cy + 16.0f), 6.0f, 6.0f), bBg);
+            IDWriteTextFormat* cf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
+            if (cf && bFg) rt->DrawTextW(cntBuf, static_cast<UINT32>(wcslen(cntBuf)), cf, D2D1::RectF(bx, cy + 1.5f, bx + 20.0f, cy + 16.0f), bFg);
+        }
+
+        auto drawTopPill = [&](float bx, float bw, const wchar_t* lbl, const std::string& act) {
+            bool h = IsPointInRect(_hoverDipX, _hoverDipY, bx, cy, bw, 17.5f);
+            FillSoftPill(rt, bx, cy + 0.5f, bw, 16.5f, 6.0f, h, alpha);
+            IDWriteTextFormat* cf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
+            if (cf) rt->DrawTextW(lbl, static_cast<UINT32>(wcslen(lbl)), cf, D2D1::RectF(bx, cy, bx + bw, cy + 17.5f), h ? whiteBrush : mutedBrush);
+            PushHit(_hits, bx, cy, bw, 18.0f, act);
+        };
+        drawTopPill(cx + cw - 118.0f, 54.0f, L"Segarkan", "devices_refresh");
+        drawTopPill(cx + cw - 60.0f, 60.0f, L"Bluetooth", "devices_open_bt");
+
+        float listY = cy + 22.0f;
+        float listH = std::max(44.0f, ch - 22.0f);
+
+        if (_settings.devicesViewStyle == "CompactList") {
+            float rowH = 26.0f;
+            float maxScroll = std::max(0.0f, static_cast<float>(devs.size()) * rowH - listH);
+            _devicesScrollOffset = std::clamp(_devicesScrollOffset, 0.0f, maxScroll);
+            float rowW = (maxScroll > 1.0f) ? (cw - 6.0f) : cw;
+
+            rt->PushAxisAlignedClip(D2D1::RectF(cx, listY, cx + rowW + 1.0f, listY + listH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for (size_t i = 0; i < devs.size(); ++i) {
+                float ry = listY + i * rowH - _devicesScrollOffset;
+                if (ry + rowH < listY) continue;
+                if (ry > listY + listH) break;
+                const auto& d = devs[i];
+                bool hov = IsPointInRect(_hoverDipX, _hoverDipY, cx, ry, rowW, rowH - 2.5f);
+                FillGlassCard(rt, cx, ry, rowW, rowH - 2.5f, 7.0f, hov, alpha);
+
+                D2D1_COLOR_F bCol = BatteryStatusColor(d.batteryPercent, d.isCharging, alpha);
+                auto* colBr = _d2d.SolidBrush(bCol, 9);
+                auto* barBg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, 0.12f * alpha), 10);
+
+                DrawVectorIcon(rt, _d2d.Factory(), DeviceCategoryIcon(d.category), cx + 8.0f, ry + 5.5f, 12.5f, bCol, false, 1.3f);
+                std::wstring nm = Utf8ToWide(d.name);
+                std::wstring tr = DeviceTransportShort(d.transport);
+                if (_smallBoldLeftFmt) {
+                    rt->DrawTextW(nm.c_str(), static_cast<UINT32>(nm.size()), _smallBoldLeftFmt.get(),
+                        D2D1::RectF(cx + 26.0f, ry + 1.0f, cx + rowW - 118.0f, ry + rowH - 3.0f), whiteBrush);
+                }
+                if (_microFmt) {
+                    rt->DrawTextW(tr.c_str(), static_cast<UINT32>(tr.size()), _microFmt.get(),
+                        D2D1::RectF(cx + rowW - 114.0f, ry + 2.0f, cx + rowW - 76.0f, ry + rowH - 3.0f), mutedBrush);
+                }
+                if (d.batteryPercent >= 0) {
+                    float barX = cx + rowW - 76.0f;
+                    float barY = ry + (rowH - 6.5f) * 0.5f;
+                    float barW = 36.0f;
+                    float ratio = std::clamp(d.batteryPercent / 100.0f, 0.04f, 1.0f);
+                    if (barBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + barW, barY + 4.0f), 2.0f, 2.0f), barBg);
+                    if (colBr) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + barW * ratio, barY + 4.0f), 2.0f, 2.0f), colBr);
+                    wchar_t pBuf[12]{};
+                    swprintf_s(pBuf, L"%d%%", d.batteryPercent);
+                    if (_smallRightFmt && colBr) {
+                        rt->DrawTextW(pBuf, static_cast<UINT32>(wcslen(pBuf)), _smallRightFmt.get(),
+                            D2D1::RectF(cx + rowW - 38.0f, ry + 1.0f, cx + rowW - 8.0f, ry + rowH - 3.0f), colBr);
+                    }
+                } else {
+                    if (_smallRightFmt && colBr) {
+                        rt->DrawTextW(L"Aktif", 5, _smallRightFmt.get(),
+                            D2D1::RectF(cx + rowW - 60.0f, ry + 1.0f, cx + rowW - 8.0f, ry + rowH - 3.0f), colBr);
+                    }
+                }
+            }
+            rt->PopAxisAlignedClip();
+            DrawSlimScrollbar(rt, cx + cw - 3.5f, listY + 2.0f, listH - 4.0f, _devicesScrollOffset, maxScroll, listH, alpha);
+        } else if (_settings.devicesViewStyle == "AutoGrid" && devs.size() > 3) {
+            // Adaptive No-Scroll Grid: 4 -> 2x2, 5..6 -> 3x2, 7..8 -> 4x2 (vertical scroll if > 8)
+            int cols = std::clamp(static_cast<int>((devs.size() + 1) / 2), 2, 4);
+            float colGap = (cols >= 4) ? 5.0f : 6.0f;
+            float rowGap = 5.0f;
+            int totalRows = static_cast<int>((devs.size() + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols));
+            float cellH = std::max(36.0f, (listH - rowGap) * 0.5f);
+            float totalH = static_cast<float>(totalRows) * cellH + static_cast<float>(std::max(0, totalRows - 1)) * rowGap;
+            float maxScroll = std::max(0.0f, totalH - listH);
+            _devicesScrollOffset = std::clamp(_devicesScrollOffset, 0.0f, maxScroll);
+            float gridW = (maxScroll > 1.0f) ? (cw - 6.0f) : cw;
+            float cellW = (gridW - colGap * static_cast<float>(cols - 1)) / static_cast<float>(cols);
+
+            rt->PushAxisAlignedClip(D2D1::RectF(cx - 1.0f, listY, cx + gridW + 1.0f, listY + listH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for (size_t i = 0; i < devs.size(); ++i) {
+                int col = static_cast<int>(i % static_cast<size_t>(cols));
+                int row = static_cast<int>(i / static_cast<size_t>(cols));
+                float dx = cx + static_cast<float>(col) * (cellW + colGap);
+                float dy = listY + static_cast<float>(row) * (cellH + rowGap) - _devicesScrollOffset;
+                if (dy + cellH < listY) continue;
+                if (dy > listY + listH) break;
+
+                const auto& d = devs[i];
+                bool hov = IsPointInRect(_hoverDipX, _hoverDipY, dx, dy, cellW, cellH);
+                FillGlassCard(rt, dx, dy, cellW, cellH, 9.0f, hov, alpha);
+
+                D2D1_COLOR_F bCol = BatteryStatusColor(d.batteryPercent, d.isCharging, alpha);
+                auto* colBr = _d2d.SolidBrush(bCol, 9);
+                auto* trBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * alpha), 10);
+                auto* pillBg = _d2d.SolidBrush(D2D1::ColorF(bCol.r, bCol.g, bCol.b, 0.14f * alpha), 11);
+                auto* ringSoft = _d2d.SolidBrush(D2D1::ColorF(bCol.r, bCol.g, bCol.b, 0.38f * alpha), 12);
+
+                // Left Compact Battery Ring or Category Circle
+                float rRad = (cols >= 4) ? 11.5f : ((cols == 3) ? 13.0f : 13.5f);
+                float rCx = dx + 6.0f + rRad;
+                float rCy = dy + cellH * 0.5f;
+                if (d.batteryPercent >= 0) {
+                    if (trBr) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), rRad, rRad), trBr, 2.2f);
+                    float ratio = std::clamp(d.batteryPercent / 100.0f, 0.03f, 1.0f);
+                    winrt::com_ptr<ID2D1PathGeometry> arc;
+                    if (colBr && _d2d.BuildArcGeometry(rCx, rCy, rRad, -90.0f, std::min(359.7f, ratio * 359.8f), arc) && arc) {
+                        DrawRoundStrokedGeometry(rt, _d2d.Factory(), arc.get(), colBr, 2.2f);
+                    }
+                    wchar_t pctBuf[12]{};
+                    swprintf_s(pctBuf, L"%d%%", d.batteryPercent);
+                    IDWriteTextFormat* pf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
+                    if (pf) {
+                        rt->DrawTextW(pctBuf, static_cast<UINT32>(wcslen(pctBuf)), pf,
+                            D2D1::RectF(rCx - 16.0f, rCy - 8.0f, rCx + 16.0f, rCy + 8.0f), whiteBrush);
+                    }
+                } else {
+                    if (pillBg) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), rRad, rRad), pillBg);
+                    if (ringSoft) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), rRad, rRad), ringSoft, 1.4f);
+                    float iconSz = rRad * 0.95f;
+                    DrawVectorIcon(rt, _d2d.Factory(), DeviceCategoryIcon(d.category),
+                        rCx - iconSz * 0.5f, rCy - iconSz * 0.5f, iconSz, bCol, false, 1.3f);
+                }
+
+                // Right Info Column
+                float tx = rCx + rRad + 6.0f;
+                float rightEdge = dx + cellW - 5.0f;
+                std::wstring nm = Utf8ToWide(d.name);
+                std::wstring tr = DeviceTransportShort(d.transport);
+                float topY = dy + std::max(4.0f, cellH * 0.5f - 15.0f);
+                float botY = dy + cellH * 0.5f + 0.5f;
+
+                if (cols == 2) {
+                    float nameX = tx;
+                    if (d.batteryPercent >= 0) {
+                        DrawVectorIcon(rt, _d2d.Factory(), DeviceCategoryIcon(d.category), tx, topY + 2.5f, 10.0f, bCol, false, 1.25f);
+                        nameX += 13.5f;
+                    }
+                    if (_smallBoldLeftFmt && rightEdge - 32.0f > nameX + 10.0f) {
+                        rt->DrawTextW(nm.c_str(), static_cast<UINT32>(nm.size()), _smallBoldLeftFmt.get(),
+                            D2D1::RectF(nameX, topY, rightEdge - 32.0f, topY + 15.5f), whiteBrush);
+                    }
+                    if (_smallRightFmt) {
+                        rt->DrawTextW(tr.c_str(), static_cast<UINT32>(tr.size()), _smallRightFmt.get(),
+                            D2D1::RectF(rightEdge - 34.0f, topY + 0.5f, rightEdge, topY + 15.0f), mutedBrush);
+                    }
+                    std::wstring det = (d.batteryPercent < 0) ? (L"Aktif \x2022 " + tr) : Utf8ToWide(d.statusDetail);
+                    if (_smallLeftFmt && rightEdge > tx + 8.0f) {
+                        rt->DrawTextW(det.c_str(), static_cast<UINT32>(det.size()), _smallLeftFmt.get(),
+                            D2D1::RectF(tx, botY, rightEdge, botY + 15.0f),
+                            d.isCharging ? (colBr ? colBr : greenBrush) : ((d.batteryPercent < 0 && colBr) ? colBr : dimBrush));
+                    }
+                } else {
+                    if (_smallLeftFmt && rightEdge > tx + 8.0f) {
+                        rt->DrawTextW(nm.c_str(), static_cast<UINT32>(nm.size()), _smallLeftFmt.get(),
+                            D2D1::RectF(tx, topY, rightEdge, topY + 15.0f), whiteBrush);
+                    }
+                    float tagX = tx;
+                    if (d.batteryPercent >= 0) {
+                        float iSz = (cols >= 4) ? 9.0f : 9.5f;
+                        DrawVectorIcon(rt, _d2d.Factory(), DeviceCategoryIcon(d.category), tx, botY + 2.5f, iSz, bCol, false, 1.2f);
+                        tagX += iSz + 3.0f;
+                    }
+                    std::wstring tag;
+                    if (cols >= 4) {
+                        tag = (d.batteryPercent < 0) ? L"Aktif" : tr;
+                    } else {
+                        tag = (d.batteryPercent < 0) ? (L"Aktif \x2022 " + tr) : (d.isCharging ? L"Mengisi" : tr);
+                    }
+                    if (_microFmt && rightEdge > tagX + 4.0f) {
+                        rt->DrawTextW(tag.c_str(), static_cast<UINT32>(tag.size()), _microFmt.get(),
+                            D2D1::RectF(tagX, botY + 1.0f, rightEdge, botY + 14.0f),
+                            d.isCharging ? (colBr ? colBr : greenBrush) : ((d.batteryPercent < 0 && colBr) ? colBr : mutedBrush));
+                    }
+                }
+            }
+            rt->PopAxisAlignedClip();
+            if (maxScroll > 1.0f) {
+                DrawSlimScrollbar(rt, cx + cw - 3.5f, listY + 2.0f, listH - 4.0f, _devicesScrollOffset, maxScroll, listH, alpha);
+            }
+        } else {
+            // Horizontal Cards with Circular Battery Ring
+            float cardGap = 7.0f;
+            int visibleTarget = std::clamp(static_cast<int>(devs.size()), 1, 3);
+            float cardW = (devs.size() <= 3)
+                ? ((cw - cardGap * (visibleTarget - 1)) / static_cast<float>(visibleTarget))
+                : ((cw - cardGap * 2.0f) / 3.0f);
+            float cardH = std::min(92.0f, listH - 2.0f);
+            float totalW = static_cast<float>(devs.size()) * (cardW + cardGap) - cardGap;
+            float maxScroll = std::max(0.0f, totalW - cw);
+            _devicesScrollOffset = std::clamp(_devicesScrollOffset, 0.0f, maxScroll);
+            float cardY = listY + std::max(0.0f, (listH - cardH) * 0.5f);
+
+            rt->PushAxisAlignedClip(D2D1::RectF(cx - 1.0f, listY, cx + cw + 1.0f, listY + listH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for (size_t i = 0; i < devs.size(); ++i) {
+                float dx = cx + static_cast<float>(i) * (cardW + cardGap) - _devicesScrollOffset;
+                if (dx + cardW < cx) continue;
+                if (dx > cx + cw) break;
+                const auto& d = devs[i];
+                bool hov = IsPointInRect(_hoverDipX, _hoverDipY, dx, cardY, cardW, cardH);
+                FillGlassCard(rt, dx, cardY, cardW, cardH, 11.0f, hov, alpha);
+
+                D2D1_COLOR_F bCol = BatteryStatusColor(d.batteryPercent, d.isCharging, alpha);
+                auto* colBr = _d2d.SolidBrush(bCol, 9);
+                auto* trBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * alpha), 10);
+                auto* pillBg = _d2d.SolidBrush(D2D1::ColorF(bCol.r, bCol.g, bCol.b, 0.14f * alpha), 11);
+
+                // Top Row: Device Icon + Transport Tag
+                DrawVectorIcon(rt, _d2d.Factory(), DeviceCategoryIcon(d.category), dx + 9.0f, cardY + 7.5f, 11.5f, bCol, false, 1.3f);
+                std::wstring tr = DeviceTransportShort(d.transport);
+                if (_microFmt) {
+                    rt->DrawTextW(tr.c_str(), static_cast<UINT32>(tr.size()), _microFmt.get(),
+                        D2D1::RectF(dx + cardW - 36.0f, cardY + 7.5f, dx + cardW - 8.0f, cardY + 19.0f), mutedBrush);
+                }
+
+                // Center: Circular Battery Ring + Value (or Active Badge)
+                float rCx = dx + cardW * 0.5f;
+                float rCy = cardY + std::min(43.0f, cardH * 0.48f);
+                float rRad = std::min(16.5f, cardH * 0.19f);
+                if (d.batteryPercent >= 0) {
+                    if (trBr) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), rRad, rRad), trBr, 2.8f);
+                    float ratio = std::clamp(d.batteryPercent / 100.0f, 0.03f, 1.0f);
+                    winrt::com_ptr<ID2D1PathGeometry> arc;
+                    if (colBr && _d2d.BuildArcGeometry(rCx, rCy, rRad, -90.0f, std::min(359.7f, ratio * 359.8f), arc) && arc) {
+                        DrawRoundStrokedGeometry(rt, _d2d.Factory(), arc.get(), colBr, 2.8f);
+                    }
+                    wchar_t pctBuf[12]{};
+                    swprintf_s(pctBuf, L"%d%%", d.batteryPercent);
+                    IDWriteTextFormat* pf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
+                    if (pf) {
+                        rt->DrawTextW(pctBuf, static_cast<UINT32>(wcslen(pctBuf)), pf,
+                            D2D1::RectF(rCx - 20.0f, rCy - 9.0f, rCx + 20.0f, rCy + 9.0f), whiteBrush);
+                    }
+                } else {
+                    if (pillBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rCx - 25.0f, rCy - 9.5f, rCx + 25.0f, rCy + 9.5f), 9.5f, 9.5f), pillBg);
+                    IDWriteTextFormat* pf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
+                    if (pf && colBr) {
+                        rt->DrawTextW(L"Aktif", 5, pf, D2D1::RectF(rCx - 24.0f, rCy - 9.5f, rCx + 24.0f, rCy + 9.5f), colBr);
+                    }
+                }
+
+                // Bottom: Device Name + Detail
+                std::wstring nm = Utf8ToWide(d.name);
+                IDWriteTextFormat* nf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
+                if (nf) {
+                    rt->DrawTextW(nm.c_str(), static_cast<UINT32>(nm.size()), nf,
+                        D2D1::RectF(dx + 6.0f, cardY + cardH - 27.0f, dx + cardW - 6.0f, cardY + cardH - 12.0f), whiteBrush);
+                }
+                std::wstring det = Utf8ToWide(d.statusDetail);
+                if (_subFmt) {
+                    rt->DrawTextW(det.c_str(), static_cast<UINT32>(det.size()), _subFmt.get(),
+                        D2D1::RectF(dx + 5.0f, cardY + cardH - 14.5f, dx + cardW - 5.0f, cardY + cardH - 2.0f),
+                        d.isCharging ? (colBr ? colBr : greenBrush) : dimBrush);
+                }
+            }
+            rt->PopAxisAlignedClip();
+        }
+    }
+    // =========================================================================
+    // 2. TAB SYSTEM MONITOR (4 Metric Cards w/ Severity & Dots)
     // =========================================================================
     else if (activeKey == "TabSystem") {
         const std::string& sStyle = _settings.systemStatsViewStyle;
@@ -1369,14 +1977,14 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 wchar_t head[64]{};
                 if (isCpu) swprintf_s(head, L"CPU  %.0f%%  (%.1f GHz)", _hwSnap.cpuPercent, _hwSnap.hasCpuClock ? _hwSnap.cpuClockGhz : 0.0);
                 else swprintf_s(head, L"RAM  %.0f%%  (%.1f / %.1f G)", _hwSnap.ramPercent, _hwSnap.ramUsedGb, _hwSnap.ramTotalGb);
-                if (_smallBoldLeftFmt) rt->DrawTextW(head, static_cast<UINT32>(wcslen(head)), _smallBoldLeftFmt.get(), D2D1::RectF(cx + 12, ry + 5, cx + bw - 12, ry + 22), whiteBrush.get());
+                if (_smallBoldLeftFmt) rt->DrawTextW(head, static_cast<UINT32>(wcslen(head)), _smallBoldLeftFmt.get(), D2D1::RectF(cx + 12, ry + 5, cx + bw - 12, ry + 22), whiteBrush);
                 float pct = static_cast<float>(std::clamp(isCpu ? _hwSnap.cpuPercent : _hwSnap.ramPercent, 0.0, 100.0) / 100.0);
-                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 12, ry + bh - 11, cx + bw - 12, ry + bh - 7), 2, 2), trackBrush.get());
-                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 12, ry + bh - 11, cx + 12 + (bw - 24) * pct, ry + bh - 7), 2, 2), isCpu ? accentBrush.get() : greenBrush.get());
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 12, ry + bh - 11, cx + bw - 12, ry + bh - 7), 2, 2), trackBrush);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 12, ry + bh - 11, cx + 12 + (bw - 24) * pct, ry + bh - 7), 2, 2), isCpu ? accentBrush : greenBrush);
             }
             PushHit(_hits, cx, cy, cw, ch, "sys_open_taskmgr");
         } else {
-            // 4 Side-by-Side Columns: * | 6 | * | 6 | * | 6 | 1.15* (Screenshot 11)
+            // 4 Side-by-Side Columns: * | 6 | * | 6 | * | 6 | 1.15*
             bool flat = (sStyle == "MinimalFlat");
             float gap = 6.0f;
             float unitW = (cw - gap * 3.0f) / 4.15f;
@@ -1405,7 +2013,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 bool hov = IsPointInRect(_hoverDipX, _hoverDipY, curX, cardY, cwCol, cardH);
                 FillGlassCard(rt, curX, cardY, cwCol, cardH, flat ? 8.0f : 11.0f, hov, alpha, flat);
                 if (flat && c > 0) {
-                    rt->FillRectangle(D2D1::RectF(curX - gap * 0.5f, cardY + 10, curX - gap * 0.5f + 1, cardY + cardH - 10), trackBrush.get());
+                    rt->FillRectangle(D2D1::RectF(curX - gap * 0.5f, cardY + 10, curX - gap * 0.5f + 1, cardY + cardH - 10), trackBrush);
                 }
 
                 if (c < 3) {
@@ -1416,19 +2024,18 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     D2D1_COLOR_F numCol{};
                     D2D1_COLOR_F sevCol = resolveSeverity(pctVal, baseCol, numCol);
 
-                    winrt::com_ptr<ID2D1SolidColorBrush> sevBrush, numBrush, hdrBrush;
-                    rt->CreateSolidColorBrush(sevCol, sevBrush.put());
-                    rt->CreateSolidColorBrush(numCol, numBrush.put());
-                    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.47f * alpha), hdrBrush.put());
+                    auto* sevBrush = _d2d.SolidBrush(sevCol, 9);
+                    auto* numBrush = _d2d.SolidBrush(numCol, 10);
+                    auto* hdrBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.47f * alpha), 11);
 
                     const wchar_t* tag = (c == 0) ? L"CPU" : ((c == 1) ? L"RAM" : L"GPU");
                     if (_microFmt && hdrBrush) {
                         rt->DrawTextW(tag, static_cast<UINT32>(wcslen(tag)), _microFmt.get(),
-                            D2D1::RectF(curX + 9, cardY + 6, curX + cwCol - 18, cardY + 17), hdrBrush.get());
+                            D2D1::RectF(curX + 9, cardY + 6, curX + cwCol - 18, cardY + 17), hdrBrush);
                     }
                     // Colored 5px status dot top-right
                     if (sevBrush) {
-                        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(curX + cwCol - 11.5f, cardY + 11.5f), 2.5f, 2.5f), sevBrush.get());
+                        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(curX + cwCol - 11.5f, cardY + 11.5f), 2.5f, 2.5f), sevBrush);
                     }
 
                     wchar_t bigStr[16]{};
@@ -1436,18 +2043,18 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     else swprintf_s(bigStr, L"%.0f%%", pctVal);
                     if (_statNumFmt && numBrush) {
                         rt->DrawTextW(bigStr, static_cast<UINT32>(wcslen(bigStr)), _statNumFmt.get(),
-                            D2D1::RectF(curX + 9, cardY + 18, curX + cwCol - 6, cardY + 40), numBrush.get());
+                            D2D1::RectF(curX + 9, cardY + 18, curX + cwCol - 6, cardY + 40), numBrush);
                     }
 
                     const std::vector<double>& sparkVec = (c == 0) ? _cpuHistory : ((c == 1) ? _ramHistory : _gpuHistory);
                     float spH = std::max(12.0f, cardH - 64.0f);
-                    DrawAreaSparkline(rt, _d2d.Factory(), sevCol, curX + 9, cardY + 42, cwCol - 18, spH, sparkVec, alpha);
+                    DrawAreaSparkline(rt, _d2d, sevCol, curX + 9, cardY + 42, cwCol - 18, spH, sparkVec, alpha);
 
                     float barY = cardY + cardH - 21.0f;
                     float ratio = static_cast<float>(std::clamp(pctVal, 0.0, 100.0) / 100.0);
-                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(curX + 9, barY, curX + cwCol - 9, barY + 2.5f), 1.25f, 1.25f), trackBrush.get());
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(curX + 9, barY, curX + cwCol - 9, barY + 2.5f), 1.25f, 1.25f), trackBrush);
                     if (ratio > 0.01f && sevBrush) {
-                        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(curX + 9, barY, curX + 9 + (cwCol - 18) * ratio, barY + 2.5f), 1.25f, 1.25f), sevBrush.get());
+                        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(curX + 9, barY, curX + 9 + (cwCol - 18) * ratio, barY + 2.5f), 1.25f, 1.25f), sevBrush);
                     }
 
                     std::wstring sub;
@@ -1465,49 +2072,48 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     }
                     if (_microFmt) {
                         rt->DrawTextW(sub.c_str(), static_cast<UINT32>(sub.size()), _microFmt.get(),
-                            D2D1::RectF(curX + 9, cardY + cardH - 16, curX + cwCol - 6, cardY + cardH - 3), mutedBrush.get());
+                            D2D1::RectF(curX + 9, cardY + cardH - 16, curX + cwCol - 6, cardY + cardH - 3), mutedBrush);
                     }
                     PushHit(_hits, curX, cardY, cwCol, cardH, "sys_open_taskmgr");
                 } else {
-                    // Card 4: NET (SystemStatsView.xaml L340-412 + Screenshot 11)
+                    // Card 4: NET
                     bool online = _stricmp(_hwSnap.networkAdapterLabel.c_str(), "Offline") != 0;
                     D2D1_COLOR_F netCol = D2D1::ColorF(0.20f, 0.83f, 0.60f, alpha);
-                    winrt::com_ptr<ID2D1SolidColorBrush> hdrBrush, dotBrush, downBrush;
-                    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.47f * alpha), hdrBrush.put());
-                    rt->CreateSolidColorBrush(online ? netCol : D2D1::ColorF(0.39f, 0.45f, 0.55f, alpha), dotBrush.put());
-                    rt->CreateSolidColorBrush(netCol, downBrush.put());
+                    auto* hdrBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.47f * alpha), 9);
+                    auto* dotBrush = _d2d.SolidBrush(online ? netCol : D2D1::ColorF(0.39f, 0.45f, 0.55f, alpha), 10);
+                    auto* downBrush = _d2d.SolidBrush(netCol, 11);
 
                     if (_microFmt && hdrBrush) {
-                        rt->DrawTextW(L"NET", 3, _microFmt.get(), D2D1::RectF(curX + 9, cardY + 6, curX + 34, cardY + 17), hdrBrush.get());
+                        rt->DrawTextW(L"NET", 3, _microFmt.get(), D2D1::RectF(curX + 9, cardY + 6, curX + 34, cardY + 17), hdrBrush);
                     }
                     std::wstring adp = Utf8ToWide(_hwSnap.networkAdapterLabel.empty() ? "Offline" : _hwSnap.networkAdapterLabel);
                     if (adp.size() > 8) adp.resize(8);
                     if (_smallRightFmt && dotBrush) {
                         float dotX = curX + cwCol - 12.0f - static_cast<float>(adp.size()) * 5.2f;
-                        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(std::max(curX + 34.0f, dotX), cardY + 11.5f), 2.25f, 2.25f), dotBrush.get());
+                        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(std::max(curX + 34.0f, dotX), cardY + 11.5f), 2.25f, 2.25f), dotBrush);
                         rt->DrawTextW(adp.c_str(), static_cast<UINT32>(adp.size()), _smallRightFmt.get(),
-                            D2D1::RectF(curX + 32, cardY + 4.5f, curX + cwCol - 8, cardY + 17), mutedBrush.get());
+                            D2D1::RectF(curX + 32, cardY + 4.5f, curX + cwCol - 8, cardY + 17), mutedBrush);
                     }
 
                     std::wstring downTxt = L"\x2193 " + FormatSpeedExact(_hwSnap.downloadBytesPerSec);
                     std::wstring upTxt = L"\x2191 " + FormatSpeedExact(_hwSnap.uploadBytesPerSec);
                     if (_netDownFmt && downBrush) {
                         rt->DrawTextW(downTxt.c_str(), static_cast<UINT32>(downTxt.size()), _netDownFmt.get(),
-                            D2D1::RectF(curX + 9, cardY + 20, curX + cwCol - 6, cardY + 35), downBrush.get());
+                            D2D1::RectF(curX + 9, cardY + 20, curX + cwCol - 6, cardY + 35), downBrush);
                     }
                     if (_smallLeftFmt) {
                         rt->DrawTextW(upTxt.c_str(), static_cast<UINT32>(upTxt.size()), _smallLeftFmt.get(),
-                            D2D1::RectF(curX + 9, cardY + 34, curX + cwCol - 6, cardY + 48), mutedBrush.get());
+                            D2D1::RectF(curX + 9, cardY + 34, curX + cwCol - 6, cardY + 48), mutedBrush);
                     }
 
                     float spTop = cardY + 50.0f;
                     float spH = std::max(10.0f, (cardY + cardH - 19.0f) - spTop);
-                    DrawAreaSparkline(rt, _d2d.Factory(), netCol, curX + 9, spTop, cwCol - 18, spH, netSparkNorm, alpha);
+                    DrawAreaSparkline(rt, _d2d, netCol, curX + 9, spTop, cwCol - 18, spH, netSparkNorm, alpha);
 
                     std::wstring maxTxt = L"Max " + FormatBytesRateShort(_hwSnap.peakDownloadBytesPerSec);
                     if (_microFmt) {
                         rt->DrawTextW(maxTxt.c_str(), static_cast<UINT32>(maxTxt.size()), _microFmt.get(),
-                            D2D1::RectF(curX + 9, cardY + cardH - 16, curX + cwCol - 6, cardY + cardH - 3), mutedBrush.get());
+                            D2D1::RectF(curX + 9, cardY + cardH - 16, curX + cwCol - 6, cardY + cardH - 3), mutedBrush);
                     }
                     PushHit(_hits, curX, cardY, cwCol, cardH, "sys_open_resmon");
                 }
@@ -1525,26 +2131,25 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         float segW = 112.0f;
 
         {
-            winrt::com_ptr<ID2D1SolidColorBrush> segBg, segBr, activePillBg;
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.055f * alpha), segBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.086f * alpha), segBr.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * alpha), activePillBg.put());
+            auto* segBg = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.055f * alpha), 9);
+            auto* segBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.086f * alpha), 10);
+            auto* activePillBg = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * alpha), 11);
             D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(segX, topY, segX + segW, topY + 20.0f), 9.0f, 9.0f);
-            if (segBg) rt->FillRoundedRectangle(rr, segBg.get());
-            if (segBr) rt->DrawRoundedRectangle(rr, segBr.get(), 1.0f);
+            if (segBg) rt->FillRoundedRectangle(rr, segBg);
+            if (segBr) rt->DrawRoundedRectangle(rr, segBr, 1.0f);
             if (activePillBg) {
                 D2D1_ROUNDED_RECT ar = !_timerModeStopwatch
                     ? D2D1::RoundedRect(D2D1::RectF(segX + 2.5f, topY + 2.5f, segX + 50.5f, topY + 17.5f), 7.0f, 7.0f)
                     : D2D1::RoundedRect(D2D1::RectF(segX + 52.0f, topY + 2.5f, segX + segW - 2.5f, topY + 17.5f), 7.0f, 7.0f);
-                rt->FillRoundedRectangle(ar, activePillBg.get());
+                rt->FillRoundedRectangle(ar, activePillBg);
             }
         }
         IDWriteTextFormat* cFmt = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
         if (cFmt) {
             rt->DrawTextW(L"Timer", 5, cFmt, D2D1::RectF(segX + 2.5f, topY + 1.0f, segX + 50.5f, topY + 19.0f),
-                !_timerModeStopwatch ? whiteBrush.get() : mutedBrush.get());
+                !_timerModeStopwatch ? whiteBrush : mutedBrush);
             rt->DrawTextW(L"Stopwatch", 9, cFmt, D2D1::RectF(segX + 52.0f, topY + 1.0f, segX + segW - 2.5f, topY + 19.0f),
-                _timerModeStopwatch ? whiteBrush.get() : mutedBrush.get());
+                _timerModeStopwatch ? whiteBrush : mutedBrush);
         }
         PushHit(_hits, segX + 2, topY, 49, 20, "timer_mode_cd");
         PushHit(_hits, segX + 51, topY, 60, 20, "timer_mode_sw");
@@ -1561,23 +2166,25 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 float px = qx + q * (qw + gapP);
                 bool isSel = (_timerPresetSec == kQP[q]) && (_timerRemainingSec > 0.1 || _timerRunning);
                 bool qh = IsPointInRect(_hoverDipX, _hoverDipY, px, topY + 1, qw, 18);
-                winrt::com_ptr<ID2D1SolidColorBrush> pBg, pBr, pFg;
+                ID2D1SolidColorBrush* pBg = nullptr;
+                ID2D1SolidColorBrush* pBr = nullptr;
+                ID2D1SolidColorBrush* pFg = nullptr;
                 if (isSel) {
-                    rt->CreateSolidColorBrush(D2D1::ColorF(0x12 / 255.0f, 0x3A / 255.0f, 0x4D / 255.0f, alpha), pBg.put());
-                    rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, 0.33f * alpha), pBr.put());
-                    rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), pFg.put());
+                    pBg = _d2d.SolidBrush(D2D1::ColorF(0x12 / 255.0f, 0x3A / 255.0f, 0x4D / 255.0f, alpha), 9);
+                    pBr = _d2d.SolidBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, 0.33f * alpha), 10);
+                    pFg = _d2d.SolidBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), 11);
                 } else {
-                    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (qh ? 0.12f : 0.085f) * alpha), pBg.put());
-                    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (qh ? 0.18f : 0.11f) * alpha), pBr.put());
-                    rt->CreateSolidColorBrush(D2D1::ColorF(0xCB / 255.0f, 0xD5 / 255.0f, 0xE1 / 255.0f, alpha), pFg.put());
+                    pBg = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (qh ? 0.12f : 0.085f) * alpha), 9);
+                    pBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (qh ? 0.18f : 0.11f) * alpha), 10);
+                    pFg = _d2d.SolidBrush(D2D1::ColorF(0xCB / 255.0f, 0xD5 / 255.0f, 0xE1 / 255.0f, alpha), 11);
                 }
                 D2D1_ROUNDED_RECT pr = D2D1::RoundedRect(D2D1::RectF(px, topY + 1.0f, px + qw, topY + 19.0f), 8.0f, 8.0f);
-                if (pBg) rt->FillRoundedRectangle(pr, pBg.get());
-                if (pBr) rt->DrawRoundedRectangle(pr, pBr.get(), 1.0f);
+                if (pBg) rt->FillRoundedRectangle(pr, pBg);
+                if (pBr) rt->DrawRoundedRectangle(pr, pBr, 1.0f);
                 if (cFmt) {
                     rt->DrawTextW(kQL[q], static_cast<UINT32>(wcslen(kQL[q])), cFmt,
                         D2D1::RectF(px, topY + 0.5f, px + qw, topY + 19.5f),
-                        qh ? whiteBrush.get() : (pFg ? pFg.get() : mutedBrush.get()));
+                        qh ? whiteBrush : (pFg ? pFg : mutedBrush));
                 }
                 PushHit(_hits, px, topY, qw, 20, "timer_preset", "", kQP[q]);
             }
@@ -1585,7 +2192,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             wchar_t lapCntStr[24]{};
             swprintf_s(lapCntStr, L"%zu Putaran", _stopwatchLaps.size());
             rt->DrawTextW(lapCntStr, static_cast<UINT32>(wcslen(lapCntStr)), _smallRightFmt.get(),
-                D2D1::RectF(segX + segW + 8.0f, topY + 1.0f, cx + cw - 2.0f, topY + 19.0f), mutedBrush.get());
+                D2D1::RectF(segX + segW + 8.0f, topY + 1.0f, cx + cw - 2.0f, topY + 19.0f), mutedBrush);
         }
 
         // Main Body: Symmetrical 3-Zone Layout (Left Readout | Middle Details/Controls Card | Right Action Ring)
@@ -1611,7 +2218,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             if (_smallLeftFmt) {
                 rt->DrawTextW(cdHdr, static_cast<UINT32>(wcslen(cdHdr)), _smallLeftFmt.get(),
                     D2D1::RectF(bodyX + 2, bodyY, bodyX + leftColW, bodyY + 15),
-                    _timerFinished ? redBrush.get() : mutedBrush.get());
+                    _timerFinished ? redBrush : mutedBrush);
             }
 
             if (midW > 78.0f) {
@@ -1624,10 +2231,8 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     : (_timerRunning ? D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha)
                                      : (hasDur ? D2D1::ColorF(0.96f, 0.62f, 0.04f, alpha)
                                                : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.30f * alpha)));
-                winrt::com_ptr<ID2D1SolidColorBrush> stDotBr;
-                rt->CreateSolidColorBrush(dotCol, stDotBr.put());
-                if (stDotBr) {
-                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(midX + 11.0f, bodyY + 12.5f), 2.6f, 2.6f), stDotBr.get());
+                if (auto* stDotBr = _d2d.SolidBrush(dotCol, 9)) {
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(midX + 11.0f, bodyY + 12.5f), 2.6f, 2.6f), stDotBr);
                 }
 
                 std::wstring etaText = _timerFinished
@@ -1636,20 +2241,19 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 if (_microFmt) {
                     rt->DrawTextW(etaText.c_str(), static_cast<UINT32>(etaText.size()), _microFmt.get(),
                         D2D1::RectF(midX + 17.5f, bodyY + 5.5f, midX + midW - 34.0f, bodyY + 20.0f),
-                        (_timerRunning || _timerFinished) ? whiteBrush.get() : mutedBrush.get());
+                        (_timerRunning || _timerFinished) ? whiteBrush : mutedBrush);
                 }
                 if (_timerPresetSec > 0 && _timerRemainingSec > 0.1 && _smallRightFmt) {
                     int pctRem = std::clamp(static_cast<int>(std::llround((_timerRemainingSec / _timerPresetSec) * 100.0)), 1, 100);
                     wchar_t pctBuf[12]{};
                     swprintf_s(pctBuf, L"%d%%", pctRem);
-                    winrt::com_ptr<ID2D1SolidColorBrush> cyanPct;
-                    rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), cyanPct.put());
+                    auto* cyanPct = _d2d.SolidBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), 10);
                     rt->DrawTextW(pctBuf, static_cast<UINT32>(wcslen(pctBuf)), _smallRightFmt.get(),
                         D2D1::RectF(midX + midW - 36.0f, bodyY + 4.5f, midX + midW - 8.0f, bodyY + 20.0f),
-                        cyanPct ? cyanPct.get() : accentBrush.get());
+                        cyanPct ? cyanPct : accentBrush);
                 }
 
-                rt->FillRectangle(D2D1::RectF(midX + 8.0f, bodyY + 22.5f, midX + midW - 8.0f, bodyY + 23.3f), trackBrush.get());
+                rt->FillRectangle(D2D1::RectF(midX + 8.0f, bodyY + 22.5f, midX + midW - 8.0f, bodyY + 23.3f), trackBrush);
 
                 // Row 2 (Minutes) & Row 3 (Seconds): 2x4 symmetric fine-adjust pills
                 static const int kRowVal[2][4] = {
@@ -1672,25 +2276,24 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     float ry = bodyY + (r == 0 ? 28.0f : 50.0f);
                     if (_microFmt) {
                         rt->DrawTextW(kRowHdr[r], static_cast<UINT32>(wcslen(kRowHdr[r])), _microFmt.get(),
-                            D2D1::RectF(midX + 8.0f, ry + 2.5f, midX + 33.0f, ry + btnH), dimBrush.get());
+                            D2D1::RectF(midX + 8.0f, ry + 2.5f, midX + 33.0f, ry + btnH), dimBrush);
                     }
                     for (int s = 0; s < 4; ++s) {
                         float bx = btnAreaX + s * (btnW + btnGap);
                         bool isMinus = (s < 2);
                         bool enabled = !isMinus || hasDur;
                         bool sh = enabled && IsPointInRect(_hoverDipX, _hoverDipY, bx, ry, btnW, btnH);
-                        winrt::com_ptr<ID2D1SolidColorBrush> sbBg, sbBr, sbFg;
                         float opMul = enabled ? 1.0f : 0.34f;
-                        rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (sh ? 0.16f : 0.075f) * opMul * alpha), sbBg.put());
-                        rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (sh ? 0.24f : 0.095f) * opMul * alpha), sbBr.put());
-                        rt->CreateSolidColorBrush(D2D1::ColorF(0xCB / 255.0f, 0xD5 / 255.0f, 0xE1 / 255.0f, opMul * alpha), sbFg.put());
+                        auto* sbBg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (sh ? 0.16f : 0.075f) * opMul * alpha), 9);
+                        auto* sbBr = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (sh ? 0.24f : 0.095f) * opMul * alpha), 10);
+                        auto* sbFg = _d2d.SolidBrush(D2D1::ColorF(0xCB / 255.0f, 0xD5 / 255.0f, 0xE1 / 255.0f, opMul * alpha), 11);
                         D2D1_ROUNDED_RECT sr = D2D1::RoundedRect(D2D1::RectF(bx, ry, bx + btnW, ry + btnH), 5.0f, 5.0f);
-                        if (sbBg) rt->FillRoundedRectangle(sr, sbBg.get());
-                        if (sbBr) rt->DrawRoundedRectangle(sr, sbBr.get(), 0.9f);
+                        if (sbBg) rt->FillRoundedRectangle(sr, sbBg);
+                        if (sbBr) rt->DrawRoundedRectangle(sr, sbBr, 0.9f);
                         if (cFmt) {
                             rt->DrawTextW(kRowBtnLbl[r][s], static_cast<UINT32>(wcslen(kRowBtnLbl[r][s])), cFmt,
                                 D2D1::RectF(bx, ry + 0.5f, bx + btnW, ry + btnH - 0.5f),
-                                sh ? whiteBrush.get() : (sbFg ? sbFg.get() : mutedBrush.get()));
+                                sh ? whiteBrush : (sbFg ? sbFg : mutedBrush));
                         }
                         if (enabled) PushHit(_hits, bx, ry - 1.0f, btnW, btnH + 2.0f, "timer_step", "", kRowVal[r][s]);
                     }
@@ -1699,14 +2302,14 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         } else {
             // Stopwatch Left Readout + Multi-Row Scrollable Lap Box
             if (_smallLeftFmt) {
-                rt->DrawTextW(L"Stopwatch", 9, _smallLeftFmt.get(), D2D1::RectF(bodyX + 2, bodyY, bodyX + leftColW, bodyY + 15), mutedBrush.get());
+                rt->DrawTextW(L"Stopwatch", 9, _smallLeftFmt.get(), D2D1::RectF(bodyX + 2, bodyY, bodyX + leftColW, bodyY + 15), mutedBrush);
             }
             if (midW > 64.0f) {
                 FillGlassCard(rt, midX, bodyY, midW, bodyH, 8.5f, false, alpha);
                 if (_stopwatchLaps.empty()) {
                     if (cFmt) {
                         rt->DrawTextW(L"Klik + Lap", 10, cFmt,
-                            D2D1::RectF(midX + 6, bodyY + 2, midX + midW - 6, bodyY + bodyH - 2), dimBrush.get());
+                            D2D1::RectF(midX + 6, bodyY + 2, midX + midW - 6, bodyY + bodyH - 2), dimBrush);
                     }
                 } else {
                     float lRowH = 16.5f;
@@ -1724,12 +2327,12 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                         std::wstring valBuf = FormatStopwatchTenths(_stopwatchLaps[i]);
                         if (_microFmt && _smallRightFmt) {
                             rt->DrawTextW(numBuf, static_cast<UINT32>(wcslen(numBuf)), _microFmt.get(),
-                                D2D1::RectF(midX + 8, ry, midX + 36, ry + lRowH), accentBrush.get());
+                                D2D1::RectF(midX + 8, ry, midX + 36, ry + lRowH), accentBrush);
                             rt->DrawTextW(valBuf.c_str(), static_cast<UINT32>(valBuf.size()), _smallRightFmt.get(),
-                                D2D1::RectF(midX + 34, ry - 0.5f, midX + midW - 9, ry + lRowH), whiteBrush.get());
+                                D2D1::RectF(midX + 34, ry - 0.5f, midX + midW - 9, ry + lRowH), whiteBrush);
                         }
                         if (i + 1 < _stopwatchLaps.size()) {
-                            rt->FillRectangle(D2D1::RectF(midX + 7, ry + lRowH - 1.0f, midX + midW - 9, ry + lRowH), trackBrush.get());
+                            rt->FillRectangle(D2D1::RectF(midX + 7, ry + lRowH - 1.0f, midX + midW - 9, ry + lRowH), trackBrush);
                         }
                     }
                     rt->PopAxisAlignedClip();
@@ -1743,16 +2346,17 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         std::wstring clockStr = _timerModeStopwatch
             ? FormatStopwatchTenths(displaySec)
             : FormatCountdownHms(displaySec, _timerRunning);
-        winrt::com_ptr<ID2D1SolidColorBrush> clockFg;
-        if (_timerFinished) rt->CreateSolidColorBrush(D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha), clockFg.put());
-        else if (isActiveTime) rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.98f, 0.99f, alpha), clockFg.put());
-        else rt->CreateSolidColorBrush(D2D1::ColorF(0x9C / 255.0f, 0xA3 / 255.0f, 0xAF / 255.0f, alpha), clockFg.put());
+        ID2D1SolidColorBrush* clockFg = _d2d.SolidBrush(
+            _timerFinished ? D2D1::ColorF(0.97f, 0.44f, 0.44f, alpha)
+            : (isActiveTime ? D2D1::ColorF(0.98f, 0.98f, 0.99f, alpha)
+                            : D2D1::ColorF(0x9C / 255.0f, 0xA3 / 255.0f, 0xAF / 255.0f, alpha)),
+            9);
         IDWriteTextFormat* clockFmt = _timerModeStopwatch
             ? _bigDigitalFmt.get()
             : (_timerDigitalFmt ? _timerDigitalFmt.get() : _bigDigitalFmt.get());
         if (clockFmt && clockFg) {
             rt->DrawTextW(clockStr.c_str(), static_cast<UINT32>(clockStr.size()), clockFmt,
-                D2D1::RectF(bodyX + 2, bodyY + 15, bodyX + leftColW, bodyY + 46), clockFg.get());
+                D2D1::RectF(bodyX + 2, bodyY + 15, bodyX + leftColW, bodyY + 46), clockFg);
         }
         if (!_timerModeStopwatch && !_timerRunning) {
             PushHit(_hits, bodyX + 2, bodyY + 14, leftColW - 4.0f, 32, "timer_custom");
@@ -1761,11 +2365,10 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         if (_settings.timerViewStyle == "DigitalBar" && !_timerModeStopwatch) {
             float pctBar = _timerPresetSec > 0 ? static_cast<float>(_timerRemainingSec / _timerPresetSec) : 0.0f;
             float barW = std::max(40.0f, leftColW - 8.0f);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bodyX + 2, bodyY + 47, bodyX + 2 + barW, bodyY + 50.5f), 1.75f, 1.75f), trackBrush.get());
-            winrt::com_ptr<ID2D1SolidColorBrush> cyanFill;
-            rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), cyanFill.put());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bodyX + 2, bodyY + 47, bodyX + 2 + barW, bodyY + 50.5f), 1.75f, 1.75f), trackBrush);
+            auto* cyanFill = _d2d.SolidBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), 10);
             if (cyanFill && pctBar > 0.01f) {
-                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bodyX + 2, bodyY + 47, bodyX + 2 + barW * pctBar, bodyY + 50.5f), 1.75f, 1.75f), cyanFill.get());
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bodyX + 2, bodyY + 47, bodyX + 2 + barW * pctBar, bodyY + 50.5f), 1.75f, 1.75f), cyanFill);
             }
         }
 
@@ -1777,7 +2380,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             bool lapHov = IsPointInRect(_hoverDipX, _hoverDipY, resX, resY, lapBtnW, 20);
             FillSoftPill(rt, resX, resY, lapBtnW, 19.5f, 9.0f, lapHov, alpha, _timerRunning ? &acCol : nullptr);
             if (_subFmt) rt->DrawTextW(L"+ Lap", 5, _subFmt.get(), D2D1::RectF(resX, resY - 0.5f, resX + lapBtnW, resY + 19.5f),
-                                       _timerRunning ? accentBrush.get() : whiteBrush.get());
+                                       _timerRunning ? accentBrush : whiteBrush);
             PushHit(_hits, resX, resY - 1, lapBtnW, 21, "timer_lap");
             resX += lapBtnW + 5.0f;
         }
@@ -1786,33 +2389,33 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         bool resetHov = canReset && IsPointInRect(_hoverDipX, _hoverDipY, resX, resY, resW, 20);
         {
             float rAlpha = (canReset ? 1.0f : 0.35f) * alpha;
-            winrt::com_ptr<ID2D1SolidColorBrush> rbBg, rbBr, rbFg;
-            rt->CreateSolidColorBrush(D2D1::ColorF(resetHov ? 0x2E / 255.0f : 0x22 / 255.0f, resetHov ? 0x34 / 255.0f : 0x26 / 255.0f, resetHov ? 0x40 / 255.0f : 0x2F / 255.0f, rAlpha), rbBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.12f * rAlpha), rbBr.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, rAlpha), rbFg.put());
+            auto* rbBg = _d2d.SolidBrush(D2D1::ColorF(resetHov ? 0x2E / 255.0f : 0x22 / 255.0f, resetHov ? 0x34 / 255.0f : 0x26 / 255.0f, resetHov ? 0x40 / 255.0f : 0x2F / 255.0f, rAlpha), 9);
+            auto* rbBr = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, 0.12f * rAlpha), 10);
+            auto* rbFg = _d2d.SolidBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, rAlpha), 11);
             D2D1_ROUNDED_RECT rrr = D2D1::RoundedRect(D2D1::RectF(resX, resY, resX + resW, resY + 19.5f), 9.0f, 9.0f);
-            if (rbBg) rt->FillRoundedRectangle(rrr, rbBg.get());
-            if (rbBr) rt->DrawRoundedRectangle(rrr, rbBr.get(), 1.0f);
-            if (_subFmt && rbFg) rt->DrawTextW(L"Reset", 5, _subFmt.get(), D2D1::RectF(resX, resY - 0.5f, resX + resW, resY + 19.5f), rbFg.get());
+            if (rbBg) rt->FillRoundedRectangle(rrr, rbBg);
+            if (rbBr) rt->DrawRoundedRectangle(rrr, rbBr, 1.0f);
+            if (_subFmt && rbFg) rt->DrawTextW(L"Reset", 5, _subFmt.get(), D2D1::RectF(resX, resY - 0.5f, resX + resW, resY + 19.5f), rbFg);
         }
         if (canReset) PushHit(_hits, resX, resY - 1, resW, 21, "timer_reset");
 
-        // Right Zone: Teal Squircle (60x60, r=15) + Concentric Double Ring + Dark #07090C Inner Circle (Screenshot 8)
+        // Right Zone: Teal Squircle (60x60, r=15) + Concentric Double Ring + Dark #07090C Inner Circle
         bool activeRing = _timerRunning || displaySec > 0.05;
-        winrt::com_ptr<ID2D1SolidColorBrush> tealBg, tealBr, trackTeal, cyanRing, innerCircleBg;
+        ID2D1SolidColorBrush* tealBg = nullptr;
+        ID2D1SolidColorBrush* tealBr = nullptr;
         if (_timerFinished) {
-            rt->CreateSolidColorBrush(D2D1::ColorF(0x36 / 255.0f, 0x18 / 255.0f, 0x1E / 255.0f, alpha), tealBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(0xF8 / 255.0f, 0x71 / 255.0f, 0x71 / 255.0f, 0.27f * alpha), tealBr.put());
+            tealBg = _d2d.SolidBrush(D2D1::ColorF(0x36 / 255.0f, 0x18 / 255.0f, 0x1E / 255.0f, alpha), 9);
+            tealBr = _d2d.SolidBrush(D2D1::ColorF(0xF8 / 255.0f, 0x71 / 255.0f, 0x71 / 255.0f, 0.27f * alpha), 10);
         } else {
-            rt->CreateSolidColorBrush(D2D1::ColorF(activeRing ? 0x13 / 255.0f : 0x10 / 255.0f, activeRing ? 0x3B / 255.0f : 0x2C / 255.0f, activeRing ? 0x4E / 255.0f : 0x39 / 255.0f, alpha), tealBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, (activeRing ? 0.165f : 0.08f) * alpha), tealBr.put());
+            tealBg = _d2d.SolidBrush(D2D1::ColorF(activeRing ? 0x13 / 255.0f : 0x10 / 255.0f, activeRing ? 0x3B / 255.0f : 0x2C / 255.0f, activeRing ? 0x4E / 255.0f : 0x39 / 255.0f, alpha), 9);
+            tealBr = _d2d.SolidBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, (activeRing ? 0.165f : 0.08f) * alpha), 10);
         }
-        rt->CreateSolidColorBrush(D2D1::ColorF(0x1E / 255.0f, 0x4B / 255.0f, 0x5F / 255.0f, alpha), trackTeal.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), cyanRing.put());
-        rt->CreateSolidColorBrush(D2D1::ColorF(0x07 / 255.0f, 0x09 / 255.0f, 0x0C / 255.0f, alpha), innerCircleBg.put());
+        auto* trackTeal = _d2d.SolidBrush(D2D1::ColorF(0x1E / 255.0f, 0x4B / 255.0f, 0x5F / 255.0f, alpha), 11);
+        auto* cyanRing = _d2d.SolidBrush(D2D1::ColorF(0x22 / 255.0f, 0xD3 / 255.0f, 0xEE / 255.0f, alpha), 12);
+        auto* innerCircleBg = _d2d.SolidBrush(D2D1::ColorF(0x07 / 255.0f, 0x09 / 255.0f, 0x0C / 255.0f, alpha), 13);
 
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sqX, sqY, sqX + sqSize, sqY + sqSize), 15.0f, 15.0f), tealBg.get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sqX, sqY, sqX + sqSize, sqY + sqSize), 15.0f, 15.0f), tealBr.get(), 1.0f);
+        if (tealBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sqX, sqY, sqX + sqSize, sqY + sqSize), 15.0f, 15.0f), tealBg);
+        if (tealBr) rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sqX, sqY, sqX + sqSize, sqY + sqSize), 15.0f, 15.0f), tealBr, 1.0f);
 
         float rCx = sqX + sqSize * 0.5f;
         float rCy = sqY + sqSize * 0.5f;
@@ -1820,25 +2423,25 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             ? (activeRing ? static_cast<float>(std::clamp(std::fmod(_stopwatchElapsedSec, 60.0) / 60.0, 0.015, 1.0)) : 0.0f)
             : (_timerPresetSec > 0 ? static_cast<float>(std::clamp(_timerRemainingSec / _timerPresetSec, 0.0, 1.0)) : 0.0f);
 
-        if (trackTeal) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), 20.5f, 20.5f), trackTeal.get(), 3.2f);
+        if (trackTeal) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), 20.5f, 20.5f), trackTeal, 3.2f);
         if (pct > 0.01f) {
             winrt::com_ptr<ID2D1PathGeometry> arc;
             if (_d2d.BuildArcGeometry(rCx, rCy, 20.5f, -90.0f, std::min(359.8f, pct * 359.9f), arc) && arc) {
-                ID2D1Brush* rBrush = _timerFinished ? redBrush.get() : cyanRing.get();
+                ID2D1Brush* rBrush = _timerFinished ? redBrush : cyanRing;
                 DrawRoundStrokedGeometry(rt, _d2d.Factory(), arc.get(), rBrush, 3.2f);
             }
         }
         // Dark inner 28x28 watch-face button inside the ring
         bool playHov = IsPointInRect(_hoverDipX, _hoverDipY, sqX, sqY, sqSize, sqSize);
         bool canPlay = _timerModeStopwatch || activeRing;
-        if (innerCircleBg) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), 14.0f, 14.0f), innerCircleBg.get());
+        if (innerCircleBg) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rCx, rCy), 14.0f, 14.0f), innerCircleBg);
         DrawVectorIcon(rt, _d2d.Factory(), _timerRunning ? VectorIconId::MediaPause : VectorIconId::MediaPlay,
                        rCx - 5.5f, rCy - 5.5f, 11.0f,
                        D2D1::ColorF(1, 1, 1, (canPlay ? (playHov ? 1.0f : 0.90f) : 0.45f) * alpha), true);
         if (canPlay) PushHit(_hits, sqX, sqY, sqSize, sqSize, "timer_toggle");
     }
     // =========================================================================
-    // 4. TAB TODO (TodoView.xaml 1:1 — Input Pill w/ Right +, Progress Beam, Flat Rows)
+    // 4. TAB TODO (Input Pill w/ Right +, Progress Beam, Flat Rows)
     // =========================================================================
     else if (activeKey == "TabTodo") {
         int doneCnt = 0;
@@ -1853,28 +2456,25 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         bool isAddingTodo = (_inlineKind == InlinePopupKind::TodoAdd);
         bool addHov = IsPointInRect(_hoverDipX, _hoverDipY, cx, cy, addW, 21);
         {
-            winrt::com_ptr<ID2D1SolidColorBrush> inBg, inBr, pBg, phCol;
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, isAddingTodo ? (0.082f * alpha) : ((addHov ? 0.068f : 0.047f) * alpha)), inBg.put());
-            rt->CreateSolidColorBrush(
+            auto* inBg = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, isAddingTodo ? (0.082f * alpha) : ((addHov ? 0.068f : 0.047f) * alpha)), 9);
+            auto* inBr = _d2d.SolidBrush(
                 isAddingTodo ? D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.42f * alpha)
-                             : D2D1::ColorF(1.0f, 1.0f, 1.0f, (addHov ? 0.135f : 0.072f) * alpha),
-                inBr.put());
-            rt->CreateSolidColorBrush(
+                             : D2D1::ColorF(1.0f, 1.0f, 1.0f, (addHov ? 0.135f : 0.072f) * alpha), 10);
+            auto* pBg = _d2d.SolidBrush(
                 isAddingTodo ? D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.22f * alpha)
-                             : D2D1::ColorF(1.0f, 1.0f, 1.0f, (addHov ? 0.16f : 0.07f) * alpha),
-                pBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.35f * alpha), phCol.put());
+                             : D2D1::ColorF(1.0f, 1.0f, 1.0f, (addHov ? 0.16f : 0.07f) * alpha), 11);
+            auto* phCol = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.35f * alpha), 12);
             D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(cx, cy, cx + addW, cy + 21.0f), 6.5f, 6.5f);
-            if (inBg) rt->FillRoundedRectangle(rr, inBg.get());
-            if (inBr) rt->DrawRoundedRectangle(rr, inBr.get(), 1.0f);
+            if (inBg) rt->FillRoundedRectangle(rr, inBg);
+            if (inBr) rt->DrawRoundedRectangle(rr, inBr, 1.0f);
             if (!isAddingTodo && _smallLeftFmt && phCol) {
                 rt->DrawTextW(L"Tambah tugas baru...", 20, _smallLeftFmt.get(),
-                    D2D1::RectF(cx + 8, cy, cx + addW - 24, cy + 21), phCol.get());
+                    D2D1::RectF(cx + 8, cy, cx + addW - 24, cy + 21), phCol);
             }
-            // Square '+' button inside RIGHT edge stays intact even while typing (User Request #1)
+            // Square '+' button inside right edge stays intact even while typing
             float plusX = cx + addW - 19.0f;
             float plusY = cy + 3.0f;
-            if (pBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(plusX, plusY, plusX + 16.0f, plusY + 15.0f), 4.5f, 4.5f), pBg.get());
+            if (pBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(plusX, plusY, plusX + 16.0f, plusY + 15.0f), 4.5f, 4.5f), pBg);
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::Plus, plusX + 4.25f, plusY + 3.75f, 7.5f,
                            isAddingTodo ? acCol : D2D1::ColorF(1, 1, 1, (addHov ? 0.95f : 0.56f) * alpha), false, 1.45f);
         }
@@ -1886,7 +2486,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             float txtEnd = cx + cw - ((doneCnt > 0) ? 62.0f : 2.0f);
             if (_microFmt) {
                 rt->DrawTextW(statStr, static_cast<UINT32>(wcslen(statStr)), _microFmt.get(),
-                    D2D1::RectF(sx, cy, txtEnd, cy + 21), mutedBrush.get());
+                    D2D1::RectF(sx, cy, txtEnd, cy + 21), mutedBrush);
             }
             if (doneCnt > 0) {
                 float clX = cx + cw - 58.0f;
@@ -1895,7 +2495,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 if (clHov) FillSoftPill(rt, clX, cy + 2, 58, 17, 5.0f, true, alpha, &rCol);
                 if (_subFmt) {
                     rt->DrawTextW(L"Bersihkan", 9, _subFmt.get(), D2D1::RectF(clX, cy, clX + 58, cy + 21),
-                        clHov ? redBrush.get() : mutedBrush.get());
+                        clHov ? redBrush : mutedBrush);
                 }
                 PushHit(_hits, clX, cy, 58, 21, "todo_clear_done");
             }
@@ -1903,28 +2503,28 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
 
         // Row 1: Hairline Divider & Blue Progress Beam (1.5px height)
         float beamY = cy + 24.0f;
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 2, beamY, cx + cw - 2, beamY + 1.5f), 0.75f, 0.75f), trackBrush.get());
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 2, beamY, cx + cw - 2, beamY + 1.5f), 0.75f, 0.75f), trackBrush);
         if (totalCnt > 0 && doneCnt > 0) {
             float pctDone = static_cast<float>(doneCnt) / static_cast<float>(totalCnt);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 2, beamY, cx + 2 + (cw - 4) * pctDone, beamY + 1.5f), 0.75f, 0.75f), accentBrush.get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 2, beamY, cx + 2 + (cw - 4) * pctDone, beamY + 1.5f), 0.75f, 0.75f), accentBrush);
         }
 
         float listTop = beamY + 4.0f;
         float listH = std::max(14.0f, cy + ch - listTop);
 
         if (_todos.empty()) {
-            // Centered Empty State: Blue check beside bold "Belum ada tugas" + muted hint below (Screenshot 7)
+            // Centered Empty State: Blue check beside bold "Belum ada tugas" + muted hint below
             float midYEmpty = listTop + listH * 0.5f - 10.0f;
             float blockX = cx + cw * 0.5f - 54.0f;
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CheckMark, blockX, midYEmpty + 2.5f, 11.0f, acCol, false, 1.55f);
             IDWriteTextFormat* tFmt = _titleLeftFmt ? _titleLeftFmt.get() : _smallBoldLeftFmt.get();
             if (tFmt) {
-                rt->DrawTextW(L"Belum ada tugas", 15, tFmt, D2D1::RectF(blockX + 16.0f, midYEmpty, cx + cw, midYEmpty + 16.0f), whiteBrush.get());
+                rt->DrawTextW(L"Belum ada tugas", 15, tFmt, D2D1::RectF(blockX + 16.0f, midYEmpty, cx + cw, midYEmpty + 16.0f), whiteBrush);
             }
             if (_subFmt) {
                 const wchar_t* th = L"Ketik di atas lalu tekan Enter";
                 rt->DrawTextW(th, static_cast<UINT32>(wcslen(th)), _subFmt.get(),
-                    D2D1::RectF(cx, midYEmpty + 17.0f, cx + cw, midYEmpty + 31.0f), dimBrush.get());
+                    D2D1::RectF(cx, midYEmpty + 17.0f, cx + cw, midYEmpty + 31.0f), dimBrush);
             }
         } else {
             bool compact = (_settings.todoViewStyle == "CompactFocus");
@@ -1946,11 +2546,11 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 float cRad = compact ? 4.0f : 6.75f;
                 float cby = ry + (rowH - 15.5f) * 0.5f;
                 if (item.isDone) {
-                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 5, cby, cx + 18.5f, cby + 13.5f), cRad, cRad), greenBrush.get());
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 5, cby, cx + 18.5f, cby + 13.5f), cRad, cRad), greenBrush);
                     DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CheckMark, cx + 7.2f, cby + 2.2f, 9.0f, D2D1::ColorF(1, 1, 1, alpha), false, 1.55f);
                 } else {
                     rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 5, cby, cx + 18.5f, cby + 13.5f), cRad, cRad),
-                                             rowHov ? accentBrush.get() : mutedBrush.get(), 1.25f);
+                                             rowHov ? accentBrush : mutedBrush, 1.25f);
                 }
                 PushHit(_hits, cx + 2, ry, 20, rowH - 1.5f, "todo_toggle", item.id);
 
@@ -1959,13 +2559,13 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 std::wstring title = Utf8ToWide(item.title);
                 if (_smallLeftFmt) {
                     rt->DrawTextW(title.c_str(), static_cast<UINT32>(title.size()), _smallLeftFmt.get(),
-                        D2D1::RectF(titleLeft, ry, titleRight, ry + rowH - 2.0f), item.isDone ? dimBrush.get() : whiteBrush.get());
+                        D2D1::RectF(titleLeft, ry, titleRight, ry + rowH - 2.0f), item.isDone ? dimBrush : whiteBrush);
                     if (item.isDone) {
                         double maxStrikeW = std::max(0.0, static_cast<double>(titleRight - titleLeft - 2.0f));
                         float tw = static_cast<float>(std::min(maxStrikeW, MeasureTextWidthDip(item.title, _smallLeftFmt.get(), maxStrikeW)));
                         if (tw > 2.0f) {
                             float sy = ry + (rowH - 2.0f) * 0.5f;
-                            rt->DrawLine(D2D1::Point2F(titleLeft, sy), D2D1::Point2F(titleLeft + tw, sy), dimBrush.get(), 1.0f);
+                            rt->DrawLine(D2D1::Point2F(titleLeft, sy), D2D1::Point2F(titleLeft + tw, sy), dimBrush, 1.0f);
                         }
                     }
                 }
@@ -1987,7 +2587,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                                    delHov ? D2D1::ColorF(0.99f, 0.65f, 0.65f, alpha) : D2D1::ColorF(0.8f, 0.84f, 0.9f, 0.8f * alpha), false, 1.3f);
                     PushHit(_hits, delX, ry, 17.0f, rowH - 2.0f, "todo_delete", item.id);
                 } else if (!compact && i + 1 < _todos.size()) {
-                    rt->FillRectangle(D2D1::RectF(cx + 27, ry + rowH - 1.5f, cx + rowW - 6, ry + rowH - 0.5f), trackBrush.get());
+                    rt->FillRectangle(D2D1::RectF(cx + 27, ry + rowH - 1.5f, cx + rowW - 6, ry + rowH - 0.5f), trackBrush);
                 }
             }
             rt->PopAxisAlignedClip();
@@ -1995,15 +2595,15 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         }
     }
     // =========================================================================
-    // 5. TAB NOTIFICATIONS (NotificationsView.xaml 1:1 — Emerald Dot + Square Avatar Rows)
+    // 5. TAB NOTIFICATIONS (Emerald Dot + Square Avatar Rows)
     // =========================================================================
     else if (activeKey == "TabNotifications") {
-        // Row 0: Left "• Notifikasi [badge]" + Right "Dibaca / Bersihkan" (Screenshots 5 & 6)
+        // Row 0: Left "• Notifikasi [badge]" + Right "Dibaca / Bersihkan"
         bool supported = _notif.IsSupported();
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 4.5f, cy + 9.0f), 2.75f, 2.75f), supported ? greenBrush.get() : amberBrush.get());
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 4.5f, cy + 9.0f), 2.75f, 2.75f), supported ? greenBrush : amberBrush);
         IDWriteTextFormat* hdrFmt = _titleLeftFmt ? _titleLeftFmt.get() : _smallBoldLeftFmt.get();
         if (hdrFmt) {
-            rt->DrawTextW(L"Notifikasi", 10, hdrFmt, D2D1::RectF(cx + 12.0f, cy, cx + 80.0f, cy + 18.0f), whiteBrush.get());
+            rt->DrawTextW(L"Notifikasi", 10, hdrFmt, D2D1::RectF(cx + 12.0f, cy, cx + 80.0f, cy + 18.0f), whiteBrush);
         }
 
         int totalNotifs = static_cast<int>(_notifications.size());
@@ -2014,17 +2614,18 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             else swprintf_s(cntStr, L"%d", totalNotifs);
             float bW = (unread >= 10 || totalNotifs >= 10) ? 22.0f : 17.0f;
             float bX = cx + 70.0f;
-            winrt::com_ptr<ID2D1SolidColorBrush> cBg, cFg;
+            ID2D1SolidColorBrush* cBg = nullptr;
+            ID2D1SolidColorBrush* cFg = nullptr;
             if (unread > 0) {
-                rt->CreateSolidColorBrush(D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.14f * alpha), cBg.put());
-                rt->CreateSolidColorBrush(D2D1::ColorF(0x93 / 255.0f, 0xC5 / 255.0f, 0xFD / 255.0f, alpha), cFg.put());
+                cBg = _d2d.SolidBrush(D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.14f * alpha), 9);
+                cFg = _d2d.SolidBrush(D2D1::ColorF(0x93 / 255.0f, 0xC5 / 255.0f, 0xFD / 255.0f, alpha), 10);
             } else {
-                rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.08f * alpha), cBg.put());
-                rt->CreateSolidColorBrush(D2D1::ColorF(0x94 / 255.0f, 0xA3 / 255.0f, 0xB8 / 255.0f, alpha), cFg.put());
+                cBg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, 0.08f * alpha), 9);
+                cFg = _d2d.SolidBrush(D2D1::ColorF(0x94 / 255.0f, 0xA3 / 255.0f, 0xB8 / 255.0f, alpha), 10);
             }
-            if (cBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bX, cy + 2.0f, bX + bW, cy + 16.0f), 6.0f, 6.0f), cBg.get());
+            if (cBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bX, cy + 2.0f, bX + bW, cy + 16.0f), 6.0f, 6.0f), cBg);
             IDWriteTextFormat* cf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
-            if (cf && cFg) rt->DrawTextW(cntStr, static_cast<UINT32>(wcslen(cntStr)), cf, D2D1::RectF(bX, cy + 1.5f, bX + bW, cy + 16.0f), cFg.get());
+            if (cf && cFg) rt->DrawTextW(cntStr, static_cast<UINT32>(wcslen(cntStr)), cf, D2D1::RectF(bX, cy + 1.5f, bX + bW, cy + 16.0f), cFg);
         }
 
         auto drawGhostAct = [&](float bx, float bw, const wchar_t* lbl, const std::string& act, bool danger) {
@@ -2036,7 +2637,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             IDWriteTextFormat* tf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
             if (tf) {
                 rt->DrawTextW(lbl, static_cast<UINT32>(wcslen(lbl)), tf, D2D1::RectF(bx, cy, bx + bw, cy + 17.5f),
-                    h ? (danger ? redBrush.get() : whiteBrush.get()) : mutedBrush.get());
+                    h ? (danger ? redBrush : whiteBrush) : mutedBrush);
             }
             PushHit(_hits, bx, cy, bw, 18, act);
         };
@@ -2046,22 +2647,22 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         }
 
         // Row 1: Subtle Header Separator
-        rt->FillRectangle(D2D1::RectF(cx + 2, cy + 19.5f, cx + cw - 2, cy + 20.5f), trackBrush.get());
+        rt->FillRectangle(D2D1::RectF(cx + 2, cy + 19.5f, cx + cw - 2, cy + 20.5f), trackBrush);
 
         float listY = cy + 22.0f;
         float listH = std::max(12.0f, ch - 22.0f);
         if (_notifications.empty()) {
-            // Centered Empty State matching Screenshot 6
+            // Centered Empty State (Notifications)
             float midYEmpty = listY + listH * 0.5f - 10.0f;
             float blockX = cx + cw * 0.5f - 62.0f;
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabNotifications, blockX, midYEmpty + 2.0f, 11.5f, acCol, false, 1.35f);
             if (hdrFmt) {
-                rt->DrawTextW(L"Belum ada notifikasi", 20, hdrFmt, D2D1::RectF(blockX + 16.0f, midYEmpty, cx + cw, midYEmpty + 16.0f), whiteBrush.get());
+                rt->DrawTextW(L"Belum ada notifikasi", 20, hdrFmt, D2D1::RectF(blockX + 16.0f, midYEmpty, cx + cw, midYEmpty + 16.0f), whiteBrush);
             }
             if (_subFmt) {
                 const wchar_t* emptyHint = L"WhatsApp, Discord, sistem & Timer muncul di sini";
                 rt->DrawTextW(emptyHint, static_cast<UINT32>(wcslen(emptyHint)), _subFmt.get(),
-                    D2D1::RectF(cx, midYEmpty + 17.0f, cx + cw, midYEmpty + 31.0f), dimBrush.get());
+                    D2D1::RectF(cx, midYEmpty + 17.0f, cx + cw, midYEmpty + 31.0f), dimBrush);
             }
         } else {
             bool compact = (_settings.notificationViewStyle == "Compact");
@@ -2080,22 +2681,23 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 bool rhov = IsPointInRect(_hoverDipX, _hoverDipY, cx, ry, rowW, rowH - 2.0f);
 
                 if (cards || rhov || !n.isRead) {
-                    winrt::com_ptr<ID2D1SolidColorBrush> rowBg;
-                    if (rhov) rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.06f * alpha), rowBg.put());
-                    else if (!n.isRead && !cards) rt->CreateSolidColorBrush(D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.025f * alpha), rowBg.put());
                     if (cards) FillGlassCard(rt, cx, ry, rowW, rowH - 3.0f, 7.0f, rhov, alpha, false);
-                    else if (rowBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, ry, cx + rowW, ry + rowH - 2.0f), 7.0f, 7.0f), rowBg.get());
+                    else {
+                        ID2D1SolidColorBrush* rowBg = rhov
+                            ? _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, 0.06f * alpha), 9)
+                            : (!n.isRead ? _d2d.SolidBrush(D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.025f * alpha), 9) : nullptr);
+                        if (rowBg) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, ry, cx + rowW, ry + rowH - 2.0f), 7.0f, 7.0f), rowBg);
+                    }
                 }
 
-                // Left Initial Square Badge (20x20, r=6) + Unread Dot (Screenshot 5)
+                // Left Initial Square Badge (20x20, r=6) + Unread Dot
                 float bSize = compact ? 16.0f : 20.0f;
                 float bx = cx + 6.0f;
                 float by = ry + (rowH - bSize - 2.0f) * 0.5f;
                 D2D1_COLOR_F bCol = ResolveNotifBadgeColor(n.appName, alpha);
-                winrt::com_ptr<ID2D1SolidColorBrush> bBgBr, bFgBr;
-                rt->CreateSolidColorBrush(D2D1::ColorF(bCol.r, bCol.g, bCol.b, 0.16f * alpha), bBgBr.put());
-                rt->CreateSolidColorBrush(bCol, bFgBr.put());
-                if (bBgBr) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bSize, by + bSize), compact ? 4.5f : 6.0f, compact ? 4.5f : 6.0f), bBgBr.get());
+                auto* bBgBr = _d2d.SolidBrush(D2D1::ColorF(bCol.r, bCol.g, bCol.b, 0.16f * alpha), 9);
+                auto* bFgBr = _d2d.SolidBrush(bCol, 10);
+                if (bBgBr) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bSize, by + bSize), compact ? 4.5f : 6.0f, compact ? 4.5f : 6.0f), bBgBr);
                 std::wstring appInitial = L"N";
                 if (!n.appName.empty()) {
                     std::wstring wApp = Utf8ToWide(n.appName);
@@ -2104,9 +2706,9 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     }
                 }
                 IDWriteTextFormat* initFmt = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
-                if (initFmt && bFgBr) rt->DrawTextW(appInitial.c_str(), 1, initFmt, D2D1::RectF(bx, by, bx + bSize, by + bSize), bFgBr.get());
+                if (initFmt && bFgBr) rt->DrawTextW(appInitial.c_str(), 1, initFmt, D2D1::RectF(bx, by, bx + bSize, by + bSize), bFgBr);
                 if (!n.isRead) {
-                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx + bSize - 1.0f, by + 1.0f), 2.4f, 2.4f), accentBrush.get());
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx + bSize - 1.0f, by + 1.0f), 2.4f, 2.4f), accentBrush);
                 }
 
                 // Content Columns: Title left, "AppName · Time" or Hover × right
@@ -2120,13 +2722,13 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                     float metaLeft = std::max(tx + 60.0f, metaRight - 115.0f);
                     rt->DrawTextW(wTitle.c_str(), static_cast<UINT32>(wTitle.size()), _smallBoldLeftFmt.get(),
                         D2D1::RectF(tx, ry + (compact ? 2.5f : 1.5f), metaLeft - 4.0f, ry + 16.5f),
-                        !n.isRead ? whiteBrush.get() : mutedBrush.get());
+                        !n.isRead ? whiteBrush : mutedBrush);
                     rt->DrawTextW(wRight.c_str(), static_cast<UINT32>(wRight.size()), _smallRightFmt.get(),
-                        D2D1::RectF(metaLeft, ry + (compact ? 2.5f : 1.5f), metaRight, ry + 16.5f), dimBrush.get());
+                        D2D1::RectF(metaLeft, ry + (compact ? 2.5f : 1.5f), metaRight, ry + 16.5f), dimBrush);
                 }
                 if (!compact && !wBody.empty() && _smallLeftFmt) {
                     rt->DrawTextW(wBody.c_str(), static_cast<UINT32>(wBody.size()), _smallLeftFmt.get(),
-                        D2D1::RectF(tx, ry + 15.0f, cx + rowW - 20.0f, ry + 29.0f), dimBrush.get());
+                        D2D1::RectF(tx, ry + 15.0f, cx + rowW - 20.0f, ry + 29.0f), dimBrush);
                 }
 
                 if (rhov) {
@@ -2143,7 +2745,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 PushHit(_hits, cx, ry, rowW - 21, rowH - 1.5f, "notif_mark_read");
 
                 if (!cards && i + 1 < _notifications.size()) {
-                    rt->FillRectangle(D2D1::RectF(tx, ry + rowH - 1.5f, cx + rowW - 6, ry + rowH - 0.5f), trackBrush.get());
+                    rt->FillRectangle(D2D1::RectF(tx, ry + rowH - 1.5f, cx + rowW - 6, ry + rowH - 0.5f), trackBrush);
                 }
             }
             rt->PopAxisAlignedClip();
@@ -2151,21 +2753,20 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         }
     }
     // =========================================================================
-    // 6. TAB FILE SHELF (FileShelfView.xaml 1:1 — DropZone + 62x52 Horizontal Tiles)
+    // 6. TAB FILE SHELF (DropZone + 62x52 Horizontal Tiles)
     // =========================================================================
     else if (activeKey == "TabShelf") {
         float zoneH = std::max(44.0f, ch - 24.0f);
         {
-            winrt::com_ptr<ID2D1SolidColorBrush> dzBg, dzBr;
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.047f * alpha), dzBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.133f * alpha), dzBr.put());
+            auto* dzBg = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.047f * alpha), 9);
+            auto* dzBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.133f * alpha), 10);
             D2D1_ROUNDED_RECT drr = D2D1::RoundedRect(D2D1::RectF(cx, cy, cx + cw, cy + zoneH), 10.0f, 10.0f);
-            if (dzBg) rt->FillRoundedRectangle(drr, dzBg.get());
-            if (dzBr) rt->DrawRoundedRectangle(drr, dzBr.get(), 1.0f);
+            if (dzBg) rt->FillRoundedRectangle(drr, dzBg);
+            if (dzBr) rt->DrawRoundedRectangle(drr, dzBr, 1.0f);
         }
 
         if (_shelfPaths.empty()) {
-            // Centered Empty State matching Screenshot 9
+            // Centered Empty State (File Shelf)
             float midEmptyY = cy + zoneH * 0.5f - 10.0f;
             float headlineLeft = cx + cw * 0.5f - 82.0f;
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::UploadTray, headlineLeft, midEmptyY + 2.0f, 12.0f, acCol, false, 1.35f);
@@ -2173,12 +2774,12 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             if (tFmt) {
                 const wchar_t* hTxt = L"Taruh folder, aplikasi, atau file";
                 rt->DrawTextW(hTxt, static_cast<UINT32>(wcslen(hTxt)), tFmt,
-                    D2D1::RectF(headlineLeft + 17.0f, midEmptyY, cx + cw - 8.0f, midEmptyY + 16.0f), whiteBrush.get());
+                    D2D1::RectF(headlineLeft + 17.0f, midEmptyY, cx + cw - 8.0f, midEmptyY + 16.0f), whiteBrush);
             }
             if (_subFmt) {
                 const wchar_t* subTxt = L"Klik shortcut untuk buka \x2022 + File / + Folder / Ctrl+V";
                 rt->DrawTextW(subTxt, static_cast<UINT32>(wcslen(subTxt)), _subFmt.get(),
-                    D2D1::RectF(cx + 8, midEmptyY + 18.0f, cx + cw - 8, midEmptyY + 32.0f), dimBrush.get());
+                    D2D1::RectF(cx + 8, midEmptyY + 18.0f, cx + cw - 8, midEmptyY + 32.0f), dimBrush);
             }
             PushHit(_hits, cx, cy, cw, zoneH, "shelf_add_file");
         } else if (_settings.shelfViewStyle == "CompactList") {
@@ -2198,7 +2799,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 std::wstring nm = ResolveShelfDisplayName(_shelfPaths[i]);
                 if (_smallLeftFmt) {
                     rt->DrawTextW(nm.c_str(), static_cast<UINT32>(nm.size()), _smallLeftFmt.get(),
-                        D2D1::RectF(cx + 30, ry + 1, cx + cardW - 26, ry + rowH - 2), whiteBrush.get());
+                        D2D1::RectF(cx + 30, ry + 1, cx + cardW - 26, ry + rowH - 2), whiteBrush);
                 }
                 PushHit(_hits, cx + 5, ry, cardW - 24, rowH - 2.0f, "shelf_launch", _shelfPaths[i]);
                 DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CloseX, cx + cardW - 15, ry + 6, 8,
@@ -2208,7 +2809,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             rt->PopAxisAlignedClip();
             DrawSlimScrollbar(rt, cx + cw - 4.5f, cy + 6.0f, zoneH - 12.0f, _shelfScrollOffset, maxScroll, zoneH - 8.0f, alpha);
         } else {
-            // Horizontal Strip of 62x52 Icon+Name Tiles matching Screenshot 10 & FileShelfView.xaml
+            // Horizontal Strip of 62x52 Icon+Name Tiles
             float tileW = 62.0f;
             float tileH = 52.0f;
             float gapT = 6.0f;
@@ -2224,12 +2825,11 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 if (tx > cx + cw) break;
                 bool hov = IsPointInRect(_hoverDipX, _hoverDipY, tx, ty, tileW, tileH);
                 {
-                    winrt::com_ptr<ID2D1SolidColorBrush> tBg, tBr;
-                    rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (hov ? 0.11f : 0.065f) * alpha), tBg.put());
-                    rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (hov ? 0.18f : 0.095f) * alpha), tBr.put());
+                    auto* tBg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (hov ? 0.11f : 0.065f) * alpha), 9);
+                    auto* tBr = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (hov ? 0.18f : 0.095f) * alpha), 10);
                     D2D1_ROUNDED_RECT trr = D2D1::RoundedRect(D2D1::RectF(tx, ty, tx + tileW, ty + tileH), 8.0f, 8.0f);
-                    if (tBg) rt->FillRoundedRectangle(trr, tBg.get());
-                    if (tBr) rt->DrawRoundedRectangle(trr, tBr.get(), 1.0f);
+                    if (tBg) rt->FillRoundedRectangle(trr, tBg);
+                    if (tBr) rt->DrawRoundedRectangle(trr, tBr, 1.0f);
                 }
 
                 auto icon = EnsureFileIconBitmap(_shelfPaths[i]);
@@ -2244,18 +2844,18 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                 IDWriteTextFormat* nFmt = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
                 if (nFmt) {
                     rt->DrawTextW(nm.c_str(), static_cast<UINT32>(nm.size()), nFmt,
-                        D2D1::RectF(tx + 3.0f, ty + 32.0f, tx + tileW - 3.0f, ty + 49.0f), whiteBrush.get());
+                        D2D1::RectF(tx + 3.0f, ty + 32.0f, tx + tileW - 3.0f, ty + 49.0f), whiteBrush);
                 }
                 PushHit(_hits, tx, ty, tileW, tileH, "shelf_launch", _shelfPaths[i]);
 
-                // Corner circular X button matching Screenshot 10
+                // Corner circular X button
                 float xCx = tx + tileW - 8.5f;
                 float xCy = ty + 8.5f;
                 bool xHov = IsPointInRect(_hoverDipX, _hoverDipY, tx + tileW - 15, ty + 2, 13, 13);
-                winrt::com_ptr<ID2D1SolidColorBrush> xb;
-                rt->CreateSolidColorBrush(xHov ? D2D1::ColorF(0.86f, 0.15f, 0.15f, alpha)
-                                               : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.13f * alpha), xb.put());
-                if (xb) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(xCx, xCy), 6.2f, 6.2f), xb.get());
+                if (auto* xb = _d2d.SolidBrush(xHov ? D2D1::ColorF(0.86f, 0.15f, 0.15f, alpha)
+                                                    : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.13f * alpha), 9)) {
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(xCx, xCy), 6.2f, 6.2f), xb);
+                }
                 DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CloseX, tx + tileW - 11.5f, ty + 5.5f, 6.0f,
                                D2D1::ColorF(1, 1, 1, (xHov ? 1.0f : 0.85f) * alpha), false, 1.3f);
                 PushHit(_hits, tx + tileW - 16, ty + 1, 15, 15, "shelf_remove", _shelfPaths[i]);
@@ -2263,27 +2863,25 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             rt->PopAxisAlignedClip();
         }
 
-        // Footer: Left "X shortcut" + Right [+ File] [+ Folder] [Bersihkan] (Screenshots 9 & 10)
+        // Footer: Left "X shortcut" + Right [+ File] [+ Folder] [Bersihkan]
         float bY = cy + ch - 19.0f;
         wchar_t cntBuf[32]{}; swprintf_s(cntBuf, L"%zu shortcut", _shelfPaths.size());
         if (_smallLeftFmt) {
             rt->DrawTextW(cntBuf, static_cast<UINT32>(wcslen(cntBuf)), _smallLeftFmt.get(),
-                D2D1::RectF(cx + 2, bY, cx + 120, bY + 18), dimBrush.get());
+                D2D1::RectF(cx + 2, bY, cx + 120, bY + 18), dimBrush);
         }
         auto drawSBtn = [&](float bx, float bw, const wchar_t* lbl, const std::string& act, bool enabled = true) {
             bool h = enabled && IsPointInRect(_hoverDipX, _hoverDipY, bx, bY, bw, 18);
             float op = enabled ? 1.0f : 0.45f;
-            winrt::com_ptr<ID2D1SolidColorBrush> sBg, sBr;
-            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (h ? 0.13f : 0.08f) * op * alpha), sBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (h ? 0.16f : 0.09f) * op * alpha), sBr.put());
+            auto* sBg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (h ? 0.13f : 0.08f) * op * alpha), 9);
+            auto* sBr = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (h ? 0.16f : 0.09f) * op * alpha), 10);
             D2D1_ROUNDED_RECT srr = D2D1::RoundedRect(D2D1::RectF(bx, bY, bx + bw, bY + 17.5f), 8.0f, 8.0f);
-            if (sBg) rt->FillRoundedRectangle(srr, sBg.get());
-            if (sBr) rt->DrawRoundedRectangle(srr, sBr.get(), 0.9f);
+            if (sBg) rt->FillRoundedRectangle(srr, sBg);
+            if (sBr) rt->DrawRoundedRectangle(srr, sBr, 0.9f);
             IDWriteTextFormat* bf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
             if (bf) {
-                winrt::com_ptr<ID2D1SolidColorBrush> fg;
-                rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, (enabled ? (h ? 1.0f : 0.88f) : 0.55f) * alpha), fg.put());
-                rt->DrawTextW(lbl, static_cast<UINT32>(wcslen(lbl)), bf, D2D1::RectF(bx, bY - 0.5f, bx + bw, bY + 17.5f), fg ? fg.get() : mutedBrush.get());
+                auto* fg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (enabled ? (h ? 1.0f : 0.88f) : 0.55f) * alpha), 11);
+                rt->DrawTextW(lbl, static_cast<UINT32>(wcslen(lbl)), bf, D2D1::RectF(bx, bY - 0.5f, bx + bw, bY + 17.5f), fg ? fg : mutedBrush);
             }
             if (enabled) PushHit(_hits, bx, bY, bw, 19, act);
         };
@@ -2295,30 +2893,30 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         drawSBtn(cx + cw - cleanW, cleanW, L"Bersihkan", "shelf_clear", !_shelfPaths.empty());
     }
     // =========================================================================
-    // 7. TAB NOTES (NotesView.xaml 1:1 + Saved Dot w/ Hover Tooltip + Taller Editor)
+    // 7. TAB NOTES (Saved Dot w/ Hover Tooltip + Editor)
     // =========================================================================
     else if (activeKey == "TabNotes") {
         // Row 0: Left "Catatan" + Green/Amber Status Dot (hoverable tooltip) | Right Compact Ghost Actions
         IDWriteTextFormat* nHdrFmt = _titleLeftFmt ? _titleLeftFmt.get() : _smallBoldLeftFmt.get();
         if (nHdrFmt) {
-            rt->DrawTextW(L"Catatan", 7, nHdrFmt, D2D1::RectF(cx + 2, cy, cx + 52, cy + 17), whiteBrush.get());
+            rt->DrawTextW(L"Catatan", 7, nHdrFmt, D2D1::RectF(cx + 2, cy, cx + 52, cy + 17), whiteBrush);
         }
         float dotCx = cx + 54.5f;
         float dotCy = cy + 8.5f;
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotCx, dotCy), 2.75f, 2.75f), _notesDirty ? amberBrush.get() : greenBrush.get());
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotCx, dotCy), 2.75f, 2.75f), _notesDirty ? amberBrush : greenBrush);
         bool statusHov = IsPointInRect(_hoverDipX, _hoverDipY, cx, cy, 66.0f, 17.0f);
         PushHit(_hits, cx, cy, 66.0f, 17.0f, "notes_status_tip");
 
         auto drawNBtn = [&](float bx, float bw, const wchar_t* lbl, const std::string& act, bool isOn = false) {
             bool h = IsPointInRect(_hoverDipX, _hoverDipY, bx, cy, bw, 16.5f);
-            winrt::com_ptr<ID2D1SolidColorBrush> nb;
-            if (isOn) rt->CreateSolidColorBrush(D2D1::ColorF(acCol.r, acCol.g, acCol.b, (h ? 0.24f : 0.16f) * alpha), nb.put());
-            else if (h) rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.10f * alpha), nb.put());
-            if (nb) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, cy, bx + bw, cy + 16.5f), 5.0f, 5.0f), nb.get());
+            ID2D1SolidColorBrush* nb = isOn
+                ? _d2d.SolidBrush(D2D1::ColorF(acCol.r, acCol.g, acCol.b, (h ? 0.24f : 0.16f) * alpha), 9)
+                : (h ? _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, 0.10f * alpha), 9) : nullptr);
+            if (nb) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, cy, bx + bw, cy + 16.5f), 5.0f, 5.0f), nb);
             IDWriteTextFormat* bf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
             if (bf) {
                 rt->DrawTextW(lbl, static_cast<UINT32>(wcslen(lbl)), bf, D2D1::RectF(bx, cy - 0.5f, bx + bw, cy + 16.5f),
-                              isOn ? accentBrush.get() : (h ? whiteBrush.get() : mutedBrush.get()));
+                              isOn ? accentBrush : (h ? whiteBrush : mutedBrush));
             }
             PushHit(_hits, bx, cy, bw, 17.5f, act);
         };
@@ -2326,17 +2924,17 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         auto drawNIcon = [&](float bx, VectorIconId iconId, const std::string& act, bool isOn = false, float iconOp = 0.85f) {
             bool h = IsPointInRect(_hoverDipX, _hoverDipY, bx, cy, 16.0f, 16.5f);
             if (isOn || h) {
-                winrt::com_ptr<ID2D1SolidColorBrush> ib;
-                rt->CreateSolidColorBrush(isOn ? D2D1::ColorF(acCol.r, acCol.g, acCol.b, 0.18f * alpha)
-                                               : D2D1::ColorF(1, 1, 1, 0.10f * alpha), ib.put());
-                if (ib) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, cy, bx + 16.0f, cy + 16.5f), 4.5f, 4.5f), ib.get());
+                if (auto* ib = _d2d.SolidBrush(isOn ? D2D1::ColorF(acCol.r, acCol.g, acCol.b, 0.18f * alpha)
+                                                    : D2D1::ColorF(1, 1, 1, 0.10f * alpha), 9)) {
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, cy, bx + 16.0f, cy + 16.5f), 4.5f, 4.5f), ib);
+                }
             }
             DrawVectorIcon(rt, _d2d.Factory(), iconId, bx + 3.25f, cy + 3.5f, 9.5f,
                            isOn ? acCol : D2D1::ColorF(1, 1, 1, (h ? 0.98f : iconOp) * alpha), false, 1.25f);
             PushHit(_hits, bx, cy, 16.0f, 17.5f, act);
         };
 
-        // Right-aligned toolbar cluster exact Screenshot 12 layout
+        // Right-aligned toolbar cluster
         float copyX = cx + cw - 17.0f;
         float wrapX = copyX - 36.0f;
         float findX = wrapX - 18.0f;
@@ -2349,7 +2947,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         drawNBtn(newX, 29.0f, L"Baru", "notes_new");
         drawNBtn(openX, 31.0f, L"Buka", "notes_open");
         drawNBtn(saveX, 40.0f, L"Simpan", "notes_save");
-        rt->FillRectangle(D2D1::RectF(sepX, cy + 3.5f, sepX + 1.0f, cy + 12.5f), trackBrush.get());
+        rt->FillRectangle(D2D1::RectF(sepX, cy + 3.5f, sepX + 1.0f, cy + 12.5f), trackBrush);
 
         bool canUndo = _notesPopup.EditHandle() && (SendMessageW(_notesPopup.EditHandle(), EM_CANUNDO, 0, 0) != 0);
         drawNIcon(undoX, VectorIconId::UndoArrow, "notes_undo", false, canUndo ? 0.85f : 0.30f);
@@ -2358,12 +2956,10 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         drawNIcon(copyX, VectorIconId::CopyDocs, "notes_copy", false, 0.80f);
 
         // Focus-aware hairline separator (#5060A5FA blue while typing)
-        {
-            winrt::com_ptr<ID2D1SolidColorBrush> divBr;
-            rt->CreateSolidColorBrush(_notesPopup.HasFocus()
+        if (auto* divBr = _d2d.SolidBrush(_notesPopup.HasFocus()
                 ? D2D1::ColorF(0x60 / 255.0f, 0xA5 / 255.0f, 0xFA / 255.0f, 0.32f * alpha)
-                : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.085f * alpha), divBr.put());
-            if (divBr) rt->FillRectangle(D2D1::RectF(cx + 2, cy + 18.5f, cx + cw - 2, cy + 19.5f), divBr.get());
+                : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.085f * alpha), 9)) {
+            rt->FillRectangle(D2D1::RectF(cx + 2, cy + 18.5f, cx + cw - 2, cy + 19.5f), divBr);
         }
 
         if (_notesShowFind) {
@@ -2385,60 +2981,148 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         DrawSlimScrollbar(rt, cx + cw - 4.0f, edY + 3.0f, edH - 6.0f,
                           static_cast<float>(firstLine), maxScrollLines, static_cast<float>(visLines), alpha);
 
-        // Hover Tooltip for Green/Amber Saved Dot (User Request #2)
+        // Hover Tooltip for Green/Amber Saved Dot
         if (statusHov) {
             std::wstring tipTxt = _notesDirty ? L"Menyimpan..." : Utf8ToWide(_notesStatusMsg);
             if (tipTxt.empty()) tipTxt = L"Tersimpan otomatis";
             float tipW = std::min(150.0f, std::max(72.0f, static_cast<float>(tipTxt.size()) * 5.2f + 16.0f));
             float tipX = cx + 2.0f;
             float tipY = cy + 19.0f;
-            winrt::com_ptr<ID2D1SolidColorBrush> tBg, tBr;
-            rt->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.10f, 0.14f, 0.96f * alpha), tBg.put());
-            rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f * alpha), tBr.put());
+            auto* tBg = _d2d.SolidBrush(D2D1::ColorF(0.08f, 0.10f, 0.14f, 0.96f * alpha), 9);
+            auto* tBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f * alpha), 10);
             D2D1_ROUNDED_RECT tr = D2D1::RoundedRect(D2D1::RectF(tipX, tipY, tipX + tipW, tipY + 17.0f), 5.5f, 5.5f);
-            if (tBg) rt->FillRoundedRectangle(tr, tBg.get());
-            if (tBr) rt->DrawRoundedRectangle(tr, tBr.get(), 0.9f);
+            if (tBg) rt->FillRoundedRectangle(tr, tBg);
+            if (tBr) rt->DrawRoundedRectangle(tr, tBr, 0.9f);
             IDWriteTextFormat* tf = _centeredSmallFmt ? _centeredSmallFmt.get() : _subFmt.get();
             if (tf) rt->DrawTextW(tipTxt.c_str(), static_cast<UINT32>(tipTxt.size()), tf,
                                   D2D1::RectF(tipX + 4, tipY, tipX + tipW - 4, tipY + 17.0f),
-                                  _notesDirty ? amberBrush.get() : greenBrush.get());
+                                  _notesDirty ? amberBrush : greenBrush);
         }
+    }
+
+        if (hasTransform) rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (!recordHits) _hits.resize(hitStart);
+    };
+
+    if (_tabAnimActive && !_prevTabKey.empty() && _prevTabKey != activeKey) {
+        float pAlpha = static_cast<float>(std::clamp(_tabAnim, 0.0, 1.0));
+        float pMotion = static_cast<float>(std::clamp(_tabAnim, 0.0, 1.10));
+        float travel = std::min(56.0f, cw * 0.16f);
+        float dirF = static_cast<float>(_tabTransitionDir);
+        float outAlpha = alpha * std::clamp(1.0f - pAlpha * 1.45f, 0.0f, 1.0f);
+        float inAlpha = alpha * std::clamp((pAlpha - 0.08f) / 0.92f, 0.0f, 1.0f);
+        if (outAlpha > 0.015f) {
+            renderTabBody(_prevTabKey, outAlpha, -dirF * travel * 0.72f * pAlpha, false);
+        }
+        if (inAlpha > 0.015f) {
+            renderTabBody(activeKey, inAlpha, dirF * travel * (1.0f - pMotion), true);
+        }
+    } else {
+        renderTabBody(activeKey, alpha, 0.0f, true);
     }
 
     rt->PopAxisAlignedClip();
 
     // =========================================================================
-    // BOTTOM VECTOR DOCK (MainWindow.xaml TabIconsPanel 1:1)
+    // BAND 3: ANIMATED INTERACTIVE BOTTOM DOCK (Dots Idle <-> Morph Pill on Dot Hover)
     // =========================================================================
     int nTabs = static_cast<int>(_visibleTabs.size());
-    float tabW = 24.0f;
-    float gap = 4.0f;
-    float dockW = nTabs * tabW + std::max(0, nTabs - 1) * gap;
-    float dockX = ox + (w - dockW) * 0.5f;
-    float dockY = oy + h - 22.0f;
+    float t = static_cast<float>(std::clamp(_dockAnim, 0.0, 1.0));
+    float tBounce = static_cast<float>(std::clamp(_dockAnim, -0.03, 1.12));
+    bool tabTrans = (_tabAnimActive && _prevTabIdx >= 0 && _prevTabIdx < nTabs && _prevTabIdx != _currentTabIdx);
+    float tp = tabTrans ? static_cast<float>(std::clamp(_tabAnim, 0.0, 1.0)) : 1.0f;
 
-    for (int i = 0; i < nTabs; ++i) {
-        float tx = dockX + i * (tabW + gap);
-        bool active = (i == _currentTabIdx);
-        bool hovered = IsPointInRect(_hoverDipX, _hoverDipY, tx, dockY, tabW, 18.0f);
-
-        if (active || hovered) {
-            winrt::com_ptr<ID2D1SolidColorBrush> tBg;
-            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, active ? (0.14f * alpha) : (0.10f * alpha)), tBg.put());
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tx, dockY, tx + tabW, dockY + 18.0f), 6.0f, 6.0f), tBg.get());
+    bool hasLowDeviceBatt = false;
+    for (const auto& d : _deviceList) {
+        if (d.id != "laptop:internal" && d.batteryPercent >= 1 && d.batteryPercent <= 15 && !d.isCharging) {
+            hasLowDeviceBatt = true;
+            break;
         }
+    }
 
-        DrawVectorIcon(rt, _d2d.Factory(), TabVectorIcon(_visibleTabs[i]),
-                       tx + 6.0f, dockY + 3.5f, 11.5f,
-                       active ? D2D1::ColorF(1, 1, 1, alpha) : D2D1::ColorF(1, 1, 1, (hovered ? 0.85f : 0.40f) * alpha),
-                       false, 1.3f);
+    float activeDotW = 14.0f;
+    float dotD = 4.5f;
+    float dotGap = 6.0f;
+    float dotsTotalW = std::max(0, nTabs - 1) * dotD + activeDotW + std::max(0, nTabs - 1) * dotGap;
 
-        if (_visibleTabs[i] == "TabNotifications" && _settings.enableNotificationsModule && _notif.UnreadCount() > 0) {
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + tabW - 5.0f, dockY + 4.0f), 2.1f, 2.1f), accentBrush.get());
-        } else if (_visibleTabs[i] == "TabTimer" && _timerRunning) {
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + tabW - 5.0f, dockY + 4.0f), 2.1f, 2.1f), amberBrush.get());
+    // 1. Pagination dots (compact at bottom of normal notch, fade out as notch expands)
+    float dotAlpha = (1.0f - std::clamp(t / 0.55f, 0.0f, 1.0f)) * alpha;
+    if (dotAlpha > 0.02f) {
+        float dotX = ox + (w - dotsTotalW) * 0.5f;
+        float dotY = (oy + h - 13.5f) - t * 4.0f;
+
+        for (int i = 0; i < nTabs; ++i) {
+            float actWeight = (i == _currentTabIdx) ? tp : ((tabTrans && i == _prevTabIdx) ? (1.0f - tp) : 0.0f);
+            float dw = dotD + (activeDotW - dotD) * actWeight;
+            float dA = (0.28f + 0.72f * actWeight) * dotAlpha;
+            if (ID2D1SolidColorBrush* dotBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, dA), 9)) {
+                rt->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(dotX, dotY, dotX + dw, dotY + dotD), dotD * 0.5f, dotD * 0.5f),
+                    dotBr);
+            }
+            if (t <= 0.45f) {
+                PushHit(_hits, dotX - 2.0f, dotY - 6.0f, dw + 4.0f, 16.0f, "select_tab", "", i);
+            }
+            dotX += dw + dotGap;
         }
-        PushHit(_hits, tx, dockY - 2.0f, tabW, 21.0f, "select_tab", "", i);
+    }
+
+    // 2. Seamless tab icons blended directly into the notch background inside newly opened downward space
+    if (t > 0.01f && nTabs > 0) {
+        float tabW = 26.0f;
+        float gap = 3.0f;
+        float pillH = 24.0f;
+        float iconCenterY = (oy + h - 12.0f) + ((oy + h - 18.0f) - (oy + h - 12.0f)) * tBounce;
+        float pillY = iconCenterY - 12.0f;
+        float iconAlpha = std::clamp((t - 0.15f) / 0.85f, 0.0f, 1.0f) * alpha;
+
+        if (iconAlpha > 0.02f) {
+            float step = (tabW + gap) * (0.78f + 0.22f * tBounce);
+            float rowW = (nTabs - 1) * step + tabW;
+            float dockX = ox + (w - rowW) * 0.5f;
+            for (int i = 0; i < nTabs; ++i) {
+                float tx = dockX + i * step;
+                float actWeight = (i == _currentTabIdx) ? tp : ((tabTrans && i == _prevTabIdx) ? (1.0f - tp) : 0.0f);
+                bool hovered = (t > 0.45f) && IsPointInRect(_hoverDipX, _hoverDipY, tx, pillY, tabW, pillH);
+
+                if (actWeight > 0.02f || hovered) {
+                    D2D1_COLOR_F bgCol = (actWeight > 0.02f)
+                        ? D2D1::ColorF(acCol.r, acCol.g, acCol.b, (0.22f * actWeight + (hovered && actWeight < 0.5f ? 0.07f : 0.0f)) * iconAlpha)
+                        : D2D1::ColorF(1, 1, 1, 0.11f * iconAlpha);
+                    if (ID2D1SolidColorBrush* tBg = _d2d.SolidBrush(bgCol, 10)) {
+                        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tx, iconCenterY - 9.0f, tx + tabW, iconCenterY + 9.0f), 9.0f, 9.0f), tBg);
+                    }
+                }
+
+                float baseR = 1.0f;
+                float baseA = hovered ? 0.92f : 0.52f;
+                D2D1_COLOR_F iconCol = D2D1::ColorF(
+                    baseR + (acCol.r - baseR) * actWeight,
+                    baseR + (acCol.g - baseR) * actWeight,
+                    baseR + (acCol.b - baseR) * actWeight,
+                    (baseA + (1.0f - baseA) * actWeight) * iconAlpha);
+
+                DrawVectorIcon(rt, _d2d.Factory(), TabVectorIcon(_visibleTabs[i]),
+                               tx + 7.25f, iconCenterY - 5.75f, 11.5f, iconCol, false, 1.3f);
+
+                if (_visibleTabs[i] == "TabNotifications" && _settings.enableNotificationsModule && _notif.UnreadCount() > 0) {
+                    if (ID2D1SolidColorBrush* db = _d2d.SolidBrush(D2D1::ColorF(acCol.r, acCol.g, acCol.b, iconAlpha), 11)) {
+                        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + tabW - 5.5f, iconCenterY - 6.0f), 2.1f, 2.1f), db);
+                    }
+                } else if (_visibleTabs[i] == "TabTimer" && _timerRunning) {
+                    if (ID2D1SolidColorBrush* db = _d2d.SolidBrush(D2D1::ColorF(0.96f, 0.62f, 0.04f, iconAlpha), 11)) {
+                        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + tabW - 5.5f, iconCenterY - 6.0f), 2.1f, 2.1f), db);
+                    }
+                } else if (_visibleTabs[i] == "TabDevices" && hasLowDeviceBatt) {
+                    if (ID2D1SolidColorBrush* db = _d2d.SolidBrush(D2D1::ColorF(0.97f, 0.44f, 0.44f, iconAlpha), 11)) {
+                        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + tabW - 5.5f, iconCenterY - 6.0f), 2.1f, 2.1f), db);
+                    }
+                }
+                if (t > 0.45f) {
+                    PushHit(_hits, tx, pillY - 2.0f, tabW, pillH + 4.0f, "select_tab", "", i);
+                }
+            }
+        }
     }
 }
 
@@ -2456,31 +3140,17 @@ void NotchWindow::ApplySliderDragAt(double dipX) {
 }
 
 bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool isDoubleClick, bool isRightClick) {
-    if (hit.action == "toggle_pin" && !isRightClick) { TogglePin(); return true; }
+    if (hit.action == "toggle_pin" && !isRightClick) { TogglePin(); TriggerBubblePulse(40.0, -16.0, 2.0); return true; }
     if (hit.action == "prev_tab" && !isRightClick && !_visibleTabs.empty()) {
-        int n = static_cast<int>(_visibleTabs.size());
-        _currentTabIdx = (_currentTabIdx - 1 + n) % n;
-        SyncHardwareDemandMode();
-        SyncAnimatedTimers();
-        SyncPopupEditors(false);
-        Render();
+        SwitchToTabIndex(_currentTabIdx - 1, -1);
         return true;
     }
     if (hit.action == "next_tab" && !isRightClick && !_visibleTabs.empty()) {
-        int n = static_cast<int>(_visibleTabs.size());
-        _currentTabIdx = (_currentTabIdx + 1) % n;
-        SyncHardwareDemandMode();
-        SyncAnimatedTimers();
-        SyncPopupEditors(false);
-        Render();
+        SwitchToTabIndex(_currentTabIdx + 1, 1);
         return true;
     }
     if (hit.action == "select_tab" && !isRightClick && hit.index >= 0 && hit.index < static_cast<int>(_visibleTabs.size())) {
-        _currentTabIdx = hit.index;
-        SyncHardwareDemandMode();
-        SyncAnimatedTimers();
-        SyncPopupEditors(false);
-        Render();
+        SwitchToTabIndex(hit.index, 0);
         return true;
     }
     if (hit.action == "notif_peek_open") {
@@ -2500,9 +3170,27 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
         return true;
     }
     if (hit.action == "osd_toggle_mute") { _osd.ToggleMute(); return true; }
-    if (hit.action == "music_playpause") { _media.TogglePlayPause(); return true; }
-    if (hit.action == "music_prev") { _media.Previous(); return true; }
-    if (hit.action == "music_next") { _media.Next(); return true; }
+    if (hit.action == "osd_open_devices") {
+        SwitchToTabKey("TabDevices");
+        TransitionToState(IslandVisualState::Expanded);
+        return true;
+    }
+    if (hit.action == "select_devices_tab") {
+        SwitchToTabKey("TabDevices");
+        return true;
+    }
+    if (hit.action == "devices_refresh") {
+        _devices.TriggerImmediateScan(false);
+        TriggerBubblePulse(40.0, -16.0, 2.0);
+        return true;
+    }
+    if (hit.action == "devices_open_bt") {
+        ShellExecuteW(_hwnd, L"open", L"ms-settings:bluetooth", nullptr, nullptr, SW_SHOWNORMAL);
+        return true;
+    }
+    if (hit.action == "music_playpause") { _media.TogglePlayPause(); TriggerBubblePulse(40.0, -16.0, 2.0); return true; }
+    if (hit.action == "music_prev") { _media.Previous(); TriggerBubblePulse(40.0, -16.0, 2.0); return true; }
+    if (hit.action == "music_next") { _media.Next(); TriggerBubblePulse(40.0, -16.0, 2.0); return true; }
     if (hit.action == "music_toggle_lyrics") {
         bool cur = ShouldShowMusicLyricsPanel();
         if (cur) {
@@ -2533,35 +3221,9 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
         Render();
         return true;
     }
-    if (hit.action == "open_url" && !hit.arg.empty()) {
-        ShellExecuteW(_hwnd, L"open", Utf8ToWide(hit.arg).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        return true;
-    }
-    if (hit.action == "notif_test") { _notif.TriggerTestNotification(); return true; }
     if (hit.action == "notif_mark_read") { _notif.MarkAllRead(); Render(); return true; }
     if (hit.action == "notif_clear_all") { _notif.ClearAll(); _notifScrollOffset = 0; Render(); return true; }
     if (hit.action == "notif_dismiss" && !hit.arg.empty()) { _notif.Dismiss(hit.arg); return true; }
-    if (hit.action == "notif_enable_sync") {
-        wchar_t exePath[MAX_PATH]{};
-        if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
-            std::wstring dir(exePath);
-            size_t sl = dir.find_last_of(L"\\/");
-            if (sl != std::wstring::npos) dir.resize(sl);
-            std::wstring cand1 = dir + L"\\packaging\\sparse\\Register-SparseIdentity.ps1";
-            std::wstring cand2 = dir + L"\\..\\..\\packaging\\sparse\\Register-SparseIdentity.ps1";
-            std::wstring script = (GetFileAttributesW(cand1.c_str()) != INVALID_FILE_ATTRIBUTES) ? cand1 : cand2;
-            if (GetFileAttributesW(script.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
-                ShellExecuteW(_hwnd, L"open", L"powershell.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
-            } else {
-                MessageBoxW(_hwnd,
-                    L"Script packaging\\sparse\\Register-SparseIdentity.ps1 tidak ditemukan di folder instalasi.\n"
-                    L"Notifikasi yang dihapus tetap tersimpan secara lokal di aplikasi.",
-                    L"Sinkronisasi Windows Action Center", MB_OK | MB_ICONINFORMATION);
-            }
-        }
-        return true;
-    }
 
     if (hit.action == "todo_add") {
         // Inset editor strictly inside rounded border and left of the '+' button
@@ -2641,6 +3303,7 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
             _timerPresetSec = 0;
         }
         ResetTimer(_timerPresetSec);
+        TriggerBubblePulse(40.0, -16.0, 2.0);
         return true;
     }
     if (hit.action == "timer_lap" && _timerModeStopwatch) {
@@ -2657,6 +3320,7 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
         _timerLastTick = std::chrono::steady_clock::now();
         if (_timerRunning) SetTimer(_hwnd, kTimerCountdown, 100, nullptr);
         else KillTimer(_hwnd, kTimerCountdown);
+        TriggerBubblePulse(40.0, -16.0, 2.0);
         Render();
         return true;
     }
@@ -2691,7 +3355,7 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
         return true;
     }
     if (hit.action == "shelf_paste") { PasteFilesOrTextToShelf(); return true; }
-    if (hit.action == "shelf_clear") { _shelfPaths.clear(); _fileMetaCache.clear(); ShortcutsService::Save(_shelfPaths); Render(); return true; }
+    if (hit.action == "shelf_clear") { _shelfPaths.clear(); _fileIconCache.clear(); ShortcutsService::Save(_shelfPaths); Render(); return true; }
     if (hit.action == "shelf_reveal" && !hit.arg.empty()) {
         std::wstring param = L"/select,\"" + Utf8ToWide(hit.arg) + L"\"";
         ShellExecuteW(_hwnd, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
@@ -2699,7 +3363,7 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
     }
     if (hit.action == "shelf_remove") {
         _shelfPaths.erase(std::remove(_shelfPaths.begin(), _shelfPaths.end(), hit.arg), _shelfPaths.end());
-        _fileMetaCache.erase(hit.arg);
+        _fileIconCache.erase(hit.arg);
         ShortcutsService::Save(_shelfPaths);
         Render();
         return true;
@@ -2707,6 +3371,7 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
     if (hit.action == "shelf_launch" && !hit.arg.empty()) {
         if (isRightClick) {
             _shelfPaths.erase(std::remove(_shelfPaths.begin(), _shelfPaths.end(), hit.arg), _shelfPaths.end());
+            _fileIconCache.erase(hit.arg);
             ShortcutsService::Save(_shelfPaths);
             Render();
             return true;
@@ -2812,18 +3477,11 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
     }
     if (hit.action == "notes_status_tip") {
         if (_notesDirty) {
-            _notesData.updatedAt = TodoService::NowIso8601();
             NotesService::Save(_notesData);
             _notesDirty = false;
             _notesStatusMsg = "Tersimpan otomatis";
             Render();
         }
-        return true;
-    }
-    if (hit.action == "sys_toggle_view") {
-        _sysShowProcesses = !_sysShowProcesses;
-        _sysScrollOffset = 0.0f;
-        Render();
         return true;
     }
     if (hit.action == "sys_open_taskmgr") {

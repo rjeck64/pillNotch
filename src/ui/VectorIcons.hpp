@@ -38,7 +38,20 @@ enum class VectorIconId {
     LapFlag,
     SwitchView,
     SearchGlass,
-    CopyDocs
+    CopyDocs,
+    TabDevices,
+    DeviceLaptop,
+    DeviceMouse,
+    DeviceHeadset,
+    DeviceEarbuds,
+    DeviceKeyboard,
+    DeviceGamepad,
+    DeviceBluetooth,
+    SettingsGear,
+    SettingsPalette,
+    SettingsDisplay,
+    SettingsWidgets,
+    SettingsInfo
 };
 
 void DrawVectorIcon(
@@ -100,5 +113,7 @@ void DrawRoundedBitmap(
     float h,
     float radius,
     float alpha = 1.0f);
+
+void ReleaseVectorIconCache(ID2D1DCRenderTarget* rt, ID2D1Factory* factory);
 
 } // namespace pn

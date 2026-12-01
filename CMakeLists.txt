@@ -18,6 +18,7 @@ add_executable(PillNotch WIN32
     src/services/TrayService.cpp
     src/services/PersistenceServices.cpp
     src/services/HardwareMonitorService.cpp
+    src/services/DeviceBatteryService.cpp
     src/services/MediaControlService.cpp
     src/services/LyricsService.cpp
     src/services/NotificationListenerService.cpp
@@ -56,11 +57,19 @@ if(MSVC)
     target_link_options(PillNotch PRIVATE
         /SUBSYSTEM:WINDOWS
         /MANIFEST:NO
+        /DELAYLOAD:winhttp.dll
+        /DELAYLOAD:winsqlite3.dll
+        /DELAYLOAD:dxva2.dll
+        /DELAYLOAD:comdlg32.dll
+        /DELAYLOAD:dxgi.dll
+        /DELAYLOAD:powrprof.dll
+        /DELAYLOAD:iphlpapi.dll
         $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
     )
 endif()
 
 target_link_libraries(PillNotch PRIVATE
+    delayimp
     d2d1
     dwrite
     windowscodecs
@@ -77,6 +86,9 @@ target_link_libraries(PillNotch PRIVATE
     powrprof
     iphlpapi
     shcore
+    cfgmgr32
+    setupapi
+    hid
     advapi32
     comdlg32
     comctl32

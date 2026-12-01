@@ -1,6 +1,7 @@
 #include "services/PersistenceServices.hpp"
 #include "config/NotchSettings.hpp"
 #include "core/JsonLite.hpp"
+#include "core/StringUtil.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -31,8 +32,11 @@ std::string TodoService::NowIso8601() {
     SYSTEMTIME st{};
     GetLocalTime(&st);
     TIME_ZONE_INFORMATION tz{};
-    GetTimeZoneInformation(&tz);
-    int offsetMin = -tz.Bias;
+    DWORD tzRes = GetTimeZoneInformation(&tz);
+    LONG bias = tz.Bias;
+    if (tzRes == TIME_ZONE_ID_DAYLIGHT) bias += tz.DaylightBias;
+    else if (tzRes == TIME_ZONE_ID_STANDARD) bias += tz.StandardBias;
+    int offsetMin = -static_cast<int>(bias);
     char sign = offsetMin >= 0 ? '+' : '-';
     int absMin = std::abs(offsetMin);
     char buf[40]{};
@@ -56,35 +60,41 @@ std::vector<TodoItemRecord> TodoService::Load() {
     const auto* arr = root.Find("Items");
     if (!arr || !arr->IsArray()) return items;
 
-    for (const auto& elem : arr->arrVal) {
+    const auto& elems = arr->AsArray();
+    items.reserve(elems.size());
+    for (const auto& elem : elems) {
         if (!elem.IsObject()) continue;
         TodoItemRecord r;
-        r.id = elem.GetString("Id", NewGuidHex());
         r.title = elem.GetString("Title", "");
+        if (r.title.empty()) continue;
+        r.id = elem.GetString("Id", "");
+        if (r.id.empty()) r.id = NewGuidHex();
         r.isDone = elem.GetBool("IsDone", false);
-        r.createdAt = elem.GetString("CreatedAt", NowIso8601());
+        r.createdAt = elem.GetString("CreatedAt", "");
+        if (r.createdAt.empty()) r.createdAt = NowIso8601();
         r.completedAt = elem.GetString("CompletedAt", "");
-        if (!r.title.empty()) items.push_back(std::move(r));
+        items.push_back(std::move(r));
     }
     return items;
 }
 
 void TodoService::Save(const std::vector<TodoItemRecord>& items) {
-    CreateDirectoryW(NotchSettings::SettingsDirectory().c_str(), nullptr);
+    NotchSettings::EnsureSettingsDirectory();
     JsonValue root = JsonValue::MakeObject();
     JsonValue arr = JsonValue::MakeArray();
+    arr.AsArray().reserve(items.size());
     for (const auto& item : items) {
         if (item.title.empty()) continue;
         JsonValue o = JsonValue::MakeObject();
-        o.objVal["Id"] = JsonValue::MakeString(item.id.empty() ? NewGuidHex() : item.id);
-        o.objVal["Title"] = JsonValue::MakeString(item.title);
-        o.objVal["IsDone"] = JsonValue::MakeBool(item.isDone);
-        o.objVal["CreatedAt"] = JsonValue::MakeString(item.createdAt.empty() ? NowIso8601() : item.createdAt);
-        o.objVal["CompletedAt"] = item.completedAt.empty() ? JsonValue::MakeNull() : JsonValue::MakeString(item.completedAt);
-        arr.arrVal.push_back(std::move(o));
+        o.Set("Id", JsonValue::MakeString(item.id.empty() ? NewGuidHex() : item.id));
+        o.Set("Title", JsonValue::MakeString(item.title));
+        o.Set("IsDone", JsonValue::MakeBool(item.isDone));
+        o.Set("CreatedAt", JsonValue::MakeString(item.createdAt.empty() ? NowIso8601() : item.createdAt));
+        o.Set("CompletedAt", item.completedAt.empty() ? JsonValue::MakeNull() : JsonValue::MakeString(item.completedAt));
+        arr.Push(std::move(o));
     }
-    root.objVal["Items"] = std::move(arr);
-    root.objVal["UpdatedAt"] = JsonValue::MakeString(NowIso8601());
+    root.Set("Items", std::move(arr));
+    root.Set("UpdatedAt", JsonValue::MakeString(NowIso8601()));
     WriteFileUtf8(FilePath(), DumpJson(root, 2));
 }
 
@@ -102,18 +112,17 @@ NotesData NotesService::Load() {
     data.activeFilePath = root.GetString("ActiveFilePath", "");
     data.wordWrap = root.GetBool("WordWrap", true);
     data.fontSize = std::clamp(root.GetDouble("FontSize", 10.5), 8.5, 16.0);
-    data.updatedAt = root.GetString("UpdatedAt", "");
     return data;
 }
 
 void NotesService::Save(const NotesData& data) {
-    CreateDirectoryW(NotchSettings::SettingsDirectory().c_str(), nullptr);
+    NotchSettings::EnsureSettingsDirectory();
     JsonValue root = JsonValue::MakeObject();
-    root.objVal["Content"] = JsonValue::MakeString(data.content);
-    root.objVal["ActiveFilePath"] = data.activeFilePath.empty() ? JsonValue::MakeNull() : JsonValue::MakeString(data.activeFilePath);
-    root.objVal["WordWrap"] = JsonValue::MakeBool(data.wordWrap);
-    root.objVal["FontSize"] = JsonValue::MakeNumber(std::clamp(data.fontSize, 8.5, 16.0));
-    root.objVal["UpdatedAt"] = JsonValue::MakeString(TodoService::NowIso8601());
+    root.Set("Content", JsonValue::MakeString(data.content));
+    root.Set("ActiveFilePath", data.activeFilePath.empty() ? JsonValue::MakeNull() : JsonValue::MakeString(data.activeFilePath));
+    root.Set("WordWrap", JsonValue::MakeBool(data.wordWrap));
+    root.Set("FontSize", JsonValue::MakeNumber(std::clamp(data.fontSize, 8.5, 16.0)));
+    root.Set("UpdatedAt", JsonValue::MakeString(TodoService::NowIso8601()));
     WriteFileUtf8(FilePath(), DumpJson(root, 2));
 }
 
@@ -129,29 +138,30 @@ std::vector<std::string> ShortcutsService::Load() {
     if (!ParseJson(raw, root) || !root.IsObject()) return paths;
     const auto* arr = root.Find("Paths");
     if (!arr || !arr->IsArray()) return paths;
-    for (const auto& elem : arr->arrVal) {
-        if (elem.IsString() && !elem.strVal.empty()) {
-            paths.push_back(elem.strVal);
+    const auto& elems = arr->AsArray();
+    paths.reserve(elems.size());
+    for (const auto& elem : elems) {
+        if (elem.IsString() && !elem.AsString().empty()) {
+            paths.push_back(elem.AsString());
         }
     }
     return paths;
 }
 
 void ShortcutsService::Save(const std::vector<std::string>& paths) {
-    CreateDirectoryW(NotchSettings::SettingsDirectory().c_str(), nullptr);
+    NotchSettings::EnsureSettingsDirectory();
     JsonValue root = JsonValue::MakeObject();
     JsonValue arr = JsonValue::MakeArray();
+    arr.AsArray().reserve(paths.size());
     std::unordered_set<std::string> seen;
     for (const auto& p : paths) {
         if (p.empty()) continue;
-        std::string lower = p;
-        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (seen.insert(lower).second) {
-            arr.arrVal.push_back(JsonValue::MakeString(p));
+        if (seen.insert(ToLowerAscii(p)).second) {
+            arr.Push(JsonValue::MakeString(p));
         }
     }
-    root.objVal["Paths"] = std::move(arr);
-    root.objVal["UpdatedAt"] = JsonValue::MakeString(TodoService::NowIso8601());
+    root.Set("Paths", std::move(arr));
+    root.Set("UpdatedAt", JsonValue::MakeString(TodoService::NowIso8601()));
     WriteFileUtf8(FilePath(), DumpJson(root, 2));
 }
 

@@ -6,13 +6,13 @@
 #include <windows.h>
 
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 
 namespace pn {
 
-std::wstring Utf8ToWide(const std::string& utf8) {
+std::wstring Utf8ToWide(std::string_view utf8) {
     if (utf8.empty()) return {};
     int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
     if (needed <= 0) return {};
@@ -21,7 +21,7 @@ std::wstring Utf8ToWide(const std::string& utf8) {
     return wide;
 }
 
-std::string WideToUtf8(const std::wstring& wide) {
+std::string WideToUtf8(std::wstring_view wide) {
     if (wide.empty()) return {};
     int needed = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
     if (needed <= 0) return {};
@@ -30,7 +30,39 @@ std::string WideToUtf8(const std::wstring& wide) {
     return utf8;
 }
 
+JsonValue::JsonValue(const JsonValue& other) {
+    *this = other;
+}
+
+JsonValue& JsonValue::operator=(const JsonValue& other) {
+    if (this == &other) return *this;
+    type = other.type;
+    switch (other.type) {
+        case Type::Null:
+            data = std::monostate{};
+            break;
+        case Type::Bool:
+            data = other.AsBool();
+            break;
+        case Type::Number:
+            data = other.AsNumber();
+            break;
+        case Type::String:
+            data = other.AsString();
+            break;
+        case Type::Array:
+            data = std::make_unique<Array>(other.AsArray());
+            break;
+        case Type::Object:
+            data = std::make_unique<Object>(other.AsObject());
+            break;
+    }
+    return *this;
+}
+
 namespace {
+
+constexpr int kMaxJsonDepth = 64;
 
 class JsonParser {
 public:
@@ -38,7 +70,7 @@ public:
 
     bool Parse(JsonValue& out) {
         SkipWs();
-        if (!ParseValue(out)) return false;
+        if (!ParseValue(out, 0)) return false;
         SkipWs();
         return _pos == _s.size();
     }
@@ -52,11 +84,11 @@ private:
             unsigned char c = static_cast<unsigned char>(_s[_pos]);
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
                 ++_pos;
-            } else if (_pos + 2 < _s.size() &&
+            } else if (_pos == 0 &&
+                       _pos + 2 < _s.size() &&
                        static_cast<unsigned char>(_s[_pos]) == 0xEF &&
                        static_cast<unsigned char>(_s[_pos + 1]) == 0xBB &&
-                       static_cast<unsigned char>(_s[_pos + 2]) == 0xBF &&
-                       _pos == 0) {
+                       static_cast<unsigned char>(_s[_pos + 2]) == 0xBF) {
                 _pos += 3;
             } else {
                 break;
@@ -64,12 +96,13 @@ private:
         }
     }
 
-    bool ParseValue(JsonValue& out) {
+    bool ParseValue(JsonValue& out, int depth) {
+        if (depth > kMaxJsonDepth) return false;
         SkipWs();
         if (_pos >= _s.size()) return false;
         char c = _s[_pos];
-        if (c == '{') return ParseObject(out);
-        if (c == '[') return ParseArray(out);
+        if (c == '{') return ParseObject(out, depth);
+        if (c == '[') return ParseArray(out, depth);
         if (c == '"') {
             std::string str;
             if (!ParseString(str)) return false;
@@ -97,7 +130,7 @@ private:
         return false;
     }
 
-    bool ParseObject(JsonValue& out) {
+    bool ParseObject(JsonValue& out, int depth) {
         out = JsonValue::MakeObject();
         ++_pos; // '{'
         SkipWs();
@@ -105,6 +138,7 @@ private:
             ++_pos;
             return true;
         }
+        auto& obj = out.AsObject();
         while (_pos < _s.size()) {
             SkipWs();
             if (_pos >= _s.size() || _s[_pos] != '"') return false;
@@ -114,8 +148,8 @@ private:
             if (_pos >= _s.size() || _s[_pos] != ':') return false;
             ++_pos;
             JsonValue val;
-            if (!ParseValue(val)) return false;
-            out.objVal[std::move(key)] = std::move(val);
+            if (!ParseValue(val, depth + 1)) return false;
+            obj.insert_or_assign(std::move(key), std::move(val));
             SkipWs();
             if (_pos >= _s.size()) return false;
             if (_s[_pos] == '}') {
@@ -128,7 +162,7 @@ private:
         return false;
     }
 
-    bool ParseArray(JsonValue& out) {
+    bool ParseArray(JsonValue& out, int depth) {
         out = JsonValue::MakeArray();
         ++_pos; // '['
         SkipWs();
@@ -136,10 +170,11 @@ private:
             ++_pos;
             return true;
         }
+        auto& arr = out.AsArray();
         while (_pos < _s.size()) {
             JsonValue elem;
-            if (!ParseValue(elem)) return false;
-            out.arrVal.push_back(std::move(elem));
+            if (!ParseValue(elem, depth + 1)) return false;
+            arr.push_back(std::move(elem));
             SkipWs();
             if (_pos >= _s.size()) return false;
             if (_s[_pos] == ']') {
@@ -242,9 +277,9 @@ private:
             if (_pos >= _s.size() || !std::isdigit(static_cast<unsigned char>(_s[_pos]))) return false;
             while (_pos < _s.size() && std::isdigit(static_cast<unsigned char>(_s[_pos]))) ++_pos;
         }
-        std::string sub = _s.substr(start, _pos - start);
-        char* endPtr = nullptr;
-        double v = std::strtod(sub.c_str(), &endPtr);
+        double v = 0.0;
+        auto [ptr, ec] = std::from_chars(_s.data() + start, _s.data() + _pos, v);
+        if (ec != std::errc{}) return false;
         out = JsonValue::MakeNumber(v);
         return true;
     }
@@ -285,47 +320,50 @@ void DumpImpl(std::string& out, const JsonValue& v, int indentStep, int depth) {
 
     switch (v.type) {
         case JsonValue::Type::Null: out += "null"; break;
-        case JsonValue::Type::Bool: out += (v.boolVal ? "true" : "false"); break;
+        case JsonValue::Type::Bool: out += (v.AsBool() ? "true" : "false"); break;
         case JsonValue::Type::Number: {
-            if (!std::isfinite(v.numVal)) {
+            double numVal = v.AsNumber();
+            if (!std::isfinite(numVal)) {
                 out += "0";
-            } else if (std::floor(v.numVal) == v.numVal && std::abs(v.numVal) < 9e15) {
+            } else if (std::floor(numVal) == numVal && std::abs(numVal) < 9e15) {
                 char buf[48];
-                std::snprintf(buf, sizeof(buf), "%.0f", v.numVal);
+                std::snprintf(buf, sizeof(buf), "%.0f", numVal);
                 out += buf;
             } else {
                 char buf[64];
-                std::snprintf(buf, sizeof(buf), "%.15g", v.numVal);
+                std::snprintf(buf, sizeof(buf), "%.15g", numVal);
                 out += buf;
             }
             break;
         }
         case JsonValue::Type::String:
-            EscapeJsonString(out, v.strVal);
+            EscapeJsonString(out, v.AsString());
             break;
         case JsonValue::Type::Array: {
-            if (v.arrVal.empty()) {
+            const auto& arr = v.AsArray();
+            if (arr.empty()) {
                 out += "[]";
                 break;
             }
             out.push_back('[');
-            for (size_t i = 0; i < v.arrVal.size(); ++i) {
+            for (size_t i = 0; i < arr.size(); ++i) {
                 if (i > 0) out.push_back(',');
                 newlineIndent(depth + 1);
-                DumpImpl(out, v.arrVal[i], indentStep, depth + 1);
+                DumpImpl(out, arr[i], indentStep, depth + 1);
             }
             newlineIndent(depth);
             out.push_back(']');
             break;
         }
         case JsonValue::Type::Object: {
-            if (v.objVal.empty()) {
+            const auto& obj = v.AsObject();
+            if (obj.empty()) {
                 out += "{}";
                 break;
             }
             out.push_back('{');
             bool first = true;
-            for (const auto& [k, val] : v.objVal) {
+            for (const auto& [k, val] : obj) {
                 if (!first) out.push_back(',');
                 first = false;
                 newlineIndent(depth + 1);
@@ -338,6 +376,15 @@ void DumpImpl(std::string& out, const JsonValue& v, int indentStep, int depth) {
             break;
         }
     }
+}
+
+bool WriteRawFileUtf8(const std::wstring& path, const std::string& content) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = content.empty() || (WriteFile(h, content.data(), static_cast<DWORD>(content.size()), &written, nullptr) != FALSE && written == content.size());
+    CloseHandle(h);
+    return ok;
 }
 
 } // namespace
@@ -376,12 +423,14 @@ bool ReadFileUtf8(const std::wstring& path, std::string& out) {
 }
 
 bool WriteFileUtf8(const std::wstring& path, const std::string& content) {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    bool ok = content.empty() || (WriteFile(h, content.data(), static_cast<DWORD>(content.size()), &written, nullptr) != FALSE && written == content.size());
-    CloseHandle(h);
-    return ok;
+    std::wstring tmpPath = path + L".tmp";
+    if (WriteRawFileUtf8(tmpPath, content)) {
+        if (MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE) {
+            return true;
+        }
+        DeleteFileW(tmpPath.c_str());
+    }
+    return WriteRawFileUtf8(path, content);
 }
 
 } // namespace pn

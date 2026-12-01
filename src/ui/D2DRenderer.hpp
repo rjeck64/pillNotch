@@ -9,6 +9,7 @@
 #include <wincodec.h>
 #include <winrt/base.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -41,7 +42,8 @@ public:
 
     ID2D1Factory* Factory() const { return _d2dFactory.get(); }
     IDWriteFactory* DWrite() const { return _dwriteFactory.get(); }
-    IWICImagingFactory* Wic() const { return _wicFactory.get(); }
+    IWICImagingFactory* EnsureWic();
+    IWICImagingFactory* Wic() { return EnsureWic(); }
 
     winrt::com_ptr<IDWriteTextFormat> CreateTextFormat(
         const wchar_t* family,
@@ -60,12 +62,14 @@ public:
         float rBot,
         float lensRatio,
         winrt::com_ptr<ID2D1PathGeometry>& outFill,
-        winrt::com_ptr<ID2D1PathGeometry>& outRim);
+        winrt::com_ptr<ID2D1PathGeometry>& outRim,
+        float earWidth = 0.0f);
 
     winrt::com_ptr<ID2D1Bitmap> CreateBitmapFromBgra(int width, int height, const uint8_t* bgra);
     winrt::com_ptr<ID2D1Bitmap> CreateBitmapFromHIcon(HICON hIcon);
     bool BuildArcGeometry(float cx, float cy, float radius, float startDeg, float sweepDeg,
                           winrt::com_ptr<ID2D1PathGeometry>& outGeom);
+    ID2D1SolidColorBrush* SolidBrush(const D2D1_COLOR_F& color, size_t slot = 0);
 
     int SurfaceWidthPx() const { return _pixelWidth; }
     int SurfaceHeightPx() const { return _pixelHeight; }
@@ -82,6 +86,9 @@ private:
     void* _dibBits = nullptr;
     int _pixelWidth = 0;
     int _pixelHeight = 0;
+    bool _dcBound = false;
+    double _lastBoundDpi = 0.0;
+    std::array<winrt::com_ptr<ID2D1SolidColorBrush>, 24> _brushSlots;
 };
 
 } // namespace pn
