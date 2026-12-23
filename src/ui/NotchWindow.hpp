@@ -69,6 +69,7 @@ public:
     void ApplySettings();
 
     void TriggerNotificationPreview() { _notif.TriggerTestNotification(); }
+    static D2D1_COLOR_F ResolveNotifAccentColor(const std::string& appName, float alpha = 1.0f);
 
 private:
     enum class InlinePopupKind {
@@ -124,6 +125,8 @@ private:
     const std::string& CurrentTabKey() const;
     void SwitchToTabIndex(int newIdx, int directionHint = 0);
     void SwitchToTabKey(const std::string& key);
+    void SyncLyricsPanelAnim(bool animate = true);
+    void StartNotifPeekAnim(int durationMs);
     void SyncHardwareDemandMode();
     void SyncAnimatedTimers();
     void EnsureNotesPopup();
@@ -150,6 +153,7 @@ private:
     void ApplySliderDragAt(double dipX);
 
     winrt::com_ptr<ID2D1Bitmap> EnsureMediaArtBitmap();
+    winrt::com_ptr<ID2D1Bitmap> EnsureNotifAvatarBitmap();
     winrt::com_ptr<ID2D1Bitmap> EnsureFileIconBitmap(const std::string& pathUtf8);
     double MeasureTextWidthDip(const std::string& utf8, IDWriteTextFormat* fmt, double maxW = 600.0) const;
     std::string GetCollapsedMediaBannerText(bool& outIsSyncedLyric) const;
@@ -279,6 +283,14 @@ private:
     bool _hasActiveOsd = false;
     SystemOsdEvent _activeOsd{};
     bool _peekTimeoutPaused = false;
+    std::chrono::steady_clock::time_point _notifPeekStart{};
+    double _notifPeekDurationSec = 4.2;
+    double _notifPeekResumeBase = 1.0;
+    double _notifPeekRemainRatio = 1.0;
+    double _notifPeekPulse = 0.0;
+    bool _notifPeekAnimActive = false;
+    std::string _cachedNotifAvatarPath;
+    winrt::com_ptr<ID2D1Bitmap> _cachedNotifAvatarBitmap;
     std::string _draggingSliderAction;
     UiHitTarget _draggingSliderRect{};
 
@@ -290,11 +302,16 @@ private:
     bool _lastDockHover = false;
     bool _musicUserPinnedLyrics = false;
     bool _musicUserHidLyrics = false;
+    double _lyricsPanelAnim = 0.0;
+    double _lyricsPanelVel = 0.0;
+    double _lyricsPanelTarget = 0.0;
+    bool _lyricsPanelAnimActive = false;
 
     // Media & Lyrics State
     NotchMediaState _mediaState{};
     LyricsResult _lyricsResult{};
     std::string _lastMediaTrackKey;
+    double _lastLyricsReqDurSec = 0.0;
     std::chrono::steady_clock::time_point _lastMediaActiveTime{};
     bool _collapsedMediaTimedOut = true;
     uint64_t _cachedArtVersion = 0;

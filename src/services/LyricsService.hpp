@@ -28,6 +28,7 @@ struct LyricsResult {
     bool isSynced = false;
     bool notFound = false;
     bool isLoading = false;
+    double durationDiffSec = 999.0;
     std::vector<LyricLine> lines;
 };
 
@@ -90,6 +91,7 @@ private:
         const std::vector<LyricLine>& lines);
 
     static std::vector<LyricLine> ParseLrc(const std::string& rawLrc);
+    static std::vector<LyricLine> ParseTtml(const std::string& rawTtml, double& outDurSec);
     static std::vector<LyricLine> ParsePlainText(const std::string& plain);
     static bool HasMeaningfulLines(const std::vector<LyricLine>& lines);
 
@@ -98,6 +100,9 @@ private:
     static bool HttpPostForm(HINTERNET hSession, const std::string& url, const std::string& formBody, const std::string& extraHeaders,
                              std::string& outBody, const std::atomic<uint64_t>& activeGen, uint64_t myGen);
 
+    static bool TryFetchBetterLyrics(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist, const std::string& rawAlbum,
+                                     const std::vector<TrackQuery>& queries, double durationSec,
+                                     const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
     static bool TryFetchLrcLib(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist, const std::string& rawAlbum,
                                const std::vector<TrackQuery>& queries, double durationSec,
                                const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
@@ -107,6 +112,9 @@ private:
     static bool TryFetchMegalobiz(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                                   const std::vector<TrackQuery>& queries, double durationSec,
                                   const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
+    static bool TryFetchQQMusic(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
+                                const std::vector<TrackQuery>& queries, double durationSec,
+                                const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);
     static bool TryFetchKuGou(HINTERNET hSession, const std::string& rawTitle, const std::string& rawArtist,
                               const std::vector<TrackQuery>& queries, double durationSec,
                               const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes);

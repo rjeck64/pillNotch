@@ -353,6 +353,60 @@ winrt::com_ptr<ID2D1Bitmap> D2DRenderer::CreateBitmapFromHIcon(HICON hIcon) {
     return CreateBitmapFromBgra(static_cast<int>(w), static_cast<int>(h), pixels.data());
 }
 
+winrt::com_ptr<ID2D1Bitmap> D2DRenderer::CreateBitmapFromFileSquare(const std::wstring& path, int targetDim) {
+    if (!_dcTarget || path.empty() || targetDim <= 0) return nullptr;
+    auto* wic = EnsureWic();
+    if (!wic) return nullptr;
+
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                              WICDecodeMetadataCacheOnDemand, decoder.put())) || !decoder) {
+        return nullptr;
+    }
+    winrt::com_ptr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, frame.put())) || !frame) return nullptr;
+
+    UINT origW = 0, origH = 0;
+    if (FAILED(frame->GetSize(&origW, &origH)) || origW == 0 || origH == 0) return nullptr;
+
+    IWICBitmapSource* source = frame.get();
+    winrt::com_ptr<IWICBitmapClipper> clipper;
+    if (origW != origH) {
+        UINT side = std::min(origW, origH);
+        WICRect crop{};
+        crop.X = static_cast<INT>((origW - side) / 2);
+        crop.Y = static_cast<INT>((origH - side) / 2);
+        crop.Width = static_cast<INT>(side);
+        crop.Height = static_cast<INT>(side);
+        if (SUCCEEDED(wic->CreateBitmapClipper(clipper.put())) && clipper &&
+            SUCCEEDED(clipper->Initialize(frame.get(), &crop))) {
+            source = clipper.get();
+        }
+    }
+
+    UINT dst = static_cast<UINT>(std::clamp(targetDim, 16, 160));
+    winrt::com_ptr<IWICBitmapScaler> scaler;
+    if (SUCCEEDED(wic->CreateBitmapScaler(scaler.put())) && scaler &&
+        SUCCEEDED(scaler->Initialize(source, dst, dst, WICBitmapInterpolationModeFant))) {
+        source = scaler.get();
+    }
+
+    winrt::com_ptr<IWICFormatConverter> conv;
+    if (FAILED(wic->CreateFormatConverter(conv.put())) || !conv) return nullptr;
+    if (FAILED(conv->Initialize(source, GUID_WICPixelFormat32bppPBGRA,
+                                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+        return nullptr;
+    }
+
+    UINT w = 0, h = 0;
+    if (FAILED(conv->GetSize(&w, &h)) || w == 0 || h == 0) return nullptr;
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4);
+    if (FAILED(conv->CopyPixels(nullptr, w * 4, static_cast<UINT>(pixels.size()), pixels.data()))) {
+        return nullptr;
+    }
+    return CreateBitmapFromBgra(static_cast<int>(w), static_cast<int>(h), pixels.data());
+}
+
 bool D2DRenderer::BuildArcGeometry(float cx, float cy, float radius, float startDeg, float sweepDeg,
                                    winrt::com_ptr<ID2D1PathGeometry>& outGeom) {
     outGeom = nullptr;

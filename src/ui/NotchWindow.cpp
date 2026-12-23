@@ -189,6 +189,7 @@ bool NotchWindow::Create(HINSTANCE hInstance) {
 
     TransitionToState(_isPinned ? IslandVisualState::Expanded : IslandVisualState::Collapsed, false);
     RegisterGlobalHotkey();
+    SyncLyricsPanelAnim(false);
     SyncHardwareDemandMode();
     SyncAnimatedTimers();
 
@@ -292,6 +293,8 @@ void NotchWindow::ApplySettings() {
         _settings.showKeyLockOsd,
         _settings.showPowerOsd);
 
+    _collapsedBannerCacheKey.clear();
+    SyncLyricsPanelAnim(false);
     if (_hwnd) {
         UpdateWindowPlacementAndSurface();
         RegisterGlobalHotkey();
@@ -328,7 +331,7 @@ void NotchWindow::TryShrinkSurfaceToCompact() {
 
     double fullW = 0.0, fullH = 0.0;
     ComputeFullWindowDims(fullW, fullH);
-    double compactW = std::clamp(std::ceil(std::max(_animW, _targetW)) + 76.0, 196.0, fullW);
+    double compactW = std::max(196.0, std::ceil(std::max(_animW, _targetW)) + 76.0);
     double compactH = std::clamp(std::ceil(std::max(_animH, _targetH) + _settings.pillTopMargin) + 28.0, 44.0, fullH);
 
     int pxW = static_cast<int>(std::ceil(compactW * _screen.scaleX));
@@ -374,10 +377,10 @@ void NotchWindow::UpdateWindowPlacementAndSurface() {
         }
         double refW = std::max({ _animW, _targetW, tw });
         double refH = std::max({ _animH, _targetH, th });
-        _winW = std::clamp(std::ceil(refW) + 76.0, 196.0, fullW);
+        _winW = std::max(196.0, std::ceil(refW) + 76.0);
         _winH = std::clamp(std::ceil(refH + _settings.pillTopMargin) + 28.0, 44.0, fullH);
     } else {
-        _winW = fullW;
+        _winW = std::max(fullW, std::ceil(std::max(_animW, _targetW)) + 90.0);
         _winH = fullH;
     }
 
@@ -504,8 +507,8 @@ void NotchWindow::GetTargetDimensions(IslandVisualState state, double& outW, dou
         return;
     }
     if (state == IslandVisualState::NotificationPeek) {
-        outW = std::min(_settings.expandedWidth, 326.0);
-        outH = 56.0;
+        outW = std::min(_settings.expandedWidth, 372.0);
+        outH = 64.0;
         return;
     }
     if (state == IslandVisualState::SystemOsdPeek) {
@@ -519,29 +522,45 @@ void NotchWindow::GetTargetDimensions(IslandVisualState state, double& outW, dou
         return;
     }
     double cw = _settings.collapsedWidth;
-    int unreadNotifs = _settings.enableNotificationsModule ? _notif.UnreadCount() : 0;
-    bool showNotif = unreadNotifs > 0;
     bool showTimer = _timerRunning || _timerFinished;
+    double maxAllowedW = _settings.expandedWidth;
 
     if (ShouldShowMediaInCollapsedPill()) {
         bool isSynced = false;
         std::string banner = GetCollapsedMediaBannerText(isSynced);
+        IDWriteTextFormat* bannerFmt = _collapsedLyricFmt ? _collapsedLyricFmt.get() : _titleFmt.get();
         if (banner != _collapsedBannerCacheKey) {
             _collapsedBannerCacheKey = banner;
-            _collapsedBannerWidth = MeasureTextWidthDip(banner, isSynced ? _collapsedLyricFmt.get() : _titleFmt.get(), 220.0);
+            _collapsedBannerWidth = MeasureTextWidthDip(banner, bannerFmt, 4096.0);
         }
-        double timerChrome = showTimer ? 44.0 : 0.0;
-        double notifChrome = showNotif ? 8.0 : 0.0;
-        double desired = std::max(212.0, _collapsedBannerWidth + (isSynced ? 62.0 : 68.0) + timerChrome + notifChrome);
-        double maxMediaW = (isSynced ? 286.0 : 256.0) + (showTimer ? 42.0 : 0.0);
-        cw = std::max(cw, std::min(maxMediaW, desired));
+        double artSize = std::min(17.0, std::max(12.0, _settings.collapsedHeight - 10.0));
+        double leftChrome = 10.0 + artSize + 6.0;
+        double rightChrome = 10.0 + 16.0 + 6.0;
+        double timerChrome = 0.0;
+        if (showTimer) {
+            double sec = _timerModeStopwatch
+                ? _stopwatchElapsedSec
+                : (_timerRunning ? std::ceil(std::max(0.0, _timerRemainingSec) - 0.02) : _timerRemainingSec);
+            int totalSec = std::max(0, static_cast<int>(std::floor(sec + 0.001)));
+            int hPart = totalSec / 3600;
+            size_t len = (hPart >= 10) ? 8 : (hPart > 0 ? 7 : 5);
+            double timerW = std::max(34.0, static_cast<double>(len) * 6.0 + 4.0);
+            timerChrome = timerW + 5.0;
+        }
+        double textBoxW = (_collapsedBannerWidth > 0.5) ? (std::ceil(_collapsedBannerWidth) + 4.0) : 0.0;
+        double desired = std::max(std::max(180.0, _settings.collapsedWidth), leftChrome + textBoxW + rightChrome + timerChrome);
+        double screenDipW = (_screen.scaleX > 0.1 && _screen.width > 0)
+            ? (_screen.width / _screen.scaleX)
+            : 1280.0;
+        maxAllowedW = std::max(_settings.expandedWidth, std::min(screenDipW * 0.78, screenDipW - 96.0));
+        cw = std::max(cw, std::min(maxAllowedW, desired));
     } else if (showTimer) {
         double timerTargetW = _timerModeStopwatch
             ? (_stopwatchElapsedSec >= 3600.0 ? 222.0 : (_stopwatchLaps.empty() ? 194.0 : 210.0))
             : ((_timerRemainingSec >= 3599.0 || _timerPresetSec >= 3600) ? 206.0 : 188.0);
         cw = std::max(cw, timerTargetW);
     }
-    outW = std::min(_settings.expandedWidth, cw);
+    outW = std::min(maxAllowedW, cw);
     outH = _settings.collapsedHeight;
 }
 
@@ -573,6 +592,10 @@ void NotchWindow::TransitionToState(IslandVisualState targetState, bool animate)
     if (targetState != IslandVisualState::NotificationPeek) {
         KillTimer(_hwnd, kTimerNotifPeekTimeout);
         _hasPeekNotif = false;
+        _notifPeekAnimActive = false;
+        _notifPeekPulse = 0.0;
+        _cachedNotifAvatarBitmap = nullptr;
+        _cachedNotifAvatarPath.clear();
     }
     if (targetState != IslandVisualState::SystemOsdPeek) {
         KillTimer(_hwnd, kTimerOsdPeekTimeout);
@@ -611,6 +634,7 @@ void NotchWindow::TransitionToState(IslandVisualState targetState, bool animate)
         _eyeTargetShiftY = 0.0f;
     }
 
+    SyncLyricsPanelAnim(false);
     SyncHardwareDemandMode();
     SyncAnimatedTimers();
 
@@ -635,7 +659,42 @@ void NotchWindow::TransitionToState(IslandVisualState targetState, bool animate)
 }
 
 bool NotchWindow::IsAnyAnimActive() const {
-    return _springActive || _dockAnimActive || _tabAnimActive || _idleMascotAnimActive || _eyeLookAnimActive;
+    return _springActive || _dockAnimActive || _tabAnimActive || _lyricsPanelAnimActive || _notifPeekAnimActive || _idleMascotAnimActive || _eyeLookAnimActive;
+}
+
+void NotchWindow::StartNotifPeekAnim(int durationMs) {
+    _notifPeekStart = std::chrono::steady_clock::now();
+    _notifPeekDurationSec = std::max(0.8, durationMs / 1000.0);
+    _notifPeekResumeBase = 1.0;
+    _notifPeekRemainRatio = 1.0;
+    _notifPeekPulse = 1.0;
+    if (!_notifPeekAnimActive && _hwnd) {
+        EnsureAnimLoopStarted();
+        _notifPeekAnimActive = true;
+        SetAnimLoopActive(true);
+    }
+}
+
+void NotchWindow::SyncLyricsPanelAnim(bool animate) {
+    double target = ShouldShowMusicLyricsPanel() ? 1.0 : 0.0;
+    _lyricsPanelTarget = target;
+    if (!animate || _visualState != IslandVisualState::Expanded || CurrentTabKey() != "TabMusic") {
+        _lyricsPanelAnim = target;
+        _lyricsPanelVel = 0.0;
+        _lyricsPanelAnimActive = false;
+        return;
+    }
+    if (std::abs(_lyricsPanelAnim - target) > 0.002 || std::abs(_lyricsPanelVel) > 0.02) {
+        if (!_lyricsPanelAnimActive && _hwnd) {
+            EnsureAnimLoopStarted();
+            _lyricsPanelAnimActive = true;
+            SetAnimLoopActive(true);
+        }
+    } else {
+        _lyricsPanelAnim = target;
+        _lyricsPanelVel = 0.0;
+        _lyricsPanelAnimActive = false;
+    }
 }
 
 void NotchWindow::EnsureAnimLoopStarted() {
@@ -775,6 +834,37 @@ void NotchWindow::StepAnimationTick() {
         }
     }
 
+    if (_lyricsPanelAnimActive) {
+        double speedScale = std::clamp(240.0 / std::max(80.0, static_cast<double>(_settings.expandDurationMs)), 0.75, 1.65);
+        double omegaL = (_lyricsPanelTarget > 0.5 ? 21.0 : 23.5) * speedScale;
+        double zetaL = _lyricsPanelTarget > 0.5 ? 0.68 : 0.78;
+        for (int i = 0; i < steps; ++i) {
+            StepSpringValue(_lyricsPanelAnim, _lyricsPanelVel, _lyricsPanelTarget, omegaL, zetaL, stepDt);
+        }
+        _lyricsPanelAnim = std::clamp(_lyricsPanelAnim, 0.0, 1.06);
+        if (std::abs(_lyricsPanelTarget - _lyricsPanelAnim) < 0.004 && std::abs(_lyricsPanelVel) < 0.04) {
+            _lyricsPanelAnim = _lyricsPanelTarget;
+            _lyricsPanelVel = 0.0;
+            _lyricsPanelAnimActive = false;
+        }
+    }
+
+    if (_notifPeekAnimActive) {
+        if (_visualState != IslandVisualState::NotificationPeek) {
+            _notifPeekAnimActive = false;
+            _notifPeekPulse = 0.0;
+        } else {
+            _notifPeekPulse = std::max(0.0, _notifPeekPulse - dt * 1.25);
+            if (!_peekTimeoutPaused) {
+                double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - _notifPeekStart).count();
+                double frac = std::clamp(1.0 - (elapsed / std::max(0.1, _notifPeekDurationSec)), 0.0, 1.0);
+                _notifPeekRemainRatio = std::clamp(_notifPeekResumeBase * frac, 0.0, 1.0);
+            } else if (_notifPeekPulse <= 0.001) {
+                _notifPeekAnimActive = false;
+            }
+        }
+    }
+
     if (_idleMascotAnimActive) {
         for (int i = 0; i < steps; ++i) {
             StepSpringValue(_idleMascotAnim, _idleMascotVel, _idleMascotTarget, 18.5, 0.56, stepDt);
@@ -893,7 +983,34 @@ void NotchWindow::Render() {
             ID2D1SolidColorBrush* edgeBrush = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, static_cast<float>(0.11 * (1.0 - lensRatio) * masterAlpha)), 2);
 
             if (bgBrush) rt->FillGeometry(_cachedFillGeom.get(), bgBrush);
-            if (_settings.displayMode == NotchDisplayMode::FloatingPill && edgeBrush && lensRatio < 0.2) {
+            if (_visualState == IslandVisualState::NotificationPeek && lensRatio < 0.25 && h >= 36.0f) {
+                float pAlpha = masterAlpha * std::clamp((h - 36.0f) / 14.0f, 0.0f, 1.0f);
+                float pulse = static_cast<float>(_notifPeekPulse);
+                D2D1_COLOR_F nCol = ResolveNotifAccentColor(_peekNotif.appName, 1.0f);
+
+                // Smooth feathered left-to-right ambient gradient clipped cleanly to the exact pill contour
+                D2D1_GRADIENT_STOP stops[3] = {
+                    { 0.00f, D2D1::ColorF(nCol.r, nCol.g, nCol.b, (0.17f + 0.14f * pulse) * pAlpha) },
+                    { 0.44f, D2D1::ColorF(nCol.r, nCol.g, nCol.b, (0.05f + 0.05f * pulse) * pAlpha) },
+                    { 1.00f, D2D1::ColorF(nCol.r, nCol.g, nCol.b, 0.0f) }
+                };
+                winrt::com_ptr<ID2D1GradientStopCollection> stopCol;
+                winrt::com_ptr<ID2D1LinearGradientBrush> gradBr;
+                if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 3, stopCol.put())) && stopCol &&
+                    SUCCEEDED(rt->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(ox, oy + h * 0.5f),
+                                                            D2D1::Point2F(ox + w * 0.62f, oy + h * 0.5f)),
+                        stopCol.get(), gradBr.put())) && gradBr) {
+                    rt->FillGeometry(_cachedFillGeom.get(), gradBr.get());
+                }
+
+                if (auto* haloBr = _d2d.SolidBrush(D2D1::ColorF(nCol.r, nCol.g, nCol.b, (0.14f + 0.22f * pulse) * pAlpha), 3)) {
+                    rt->DrawGeometry(_cachedFillGeom.get(), haloBr, 3.4f);
+                }
+                if (auto* rimBr = _d2d.SolidBrush(D2D1::ColorF(nCol.r, nCol.g, nCol.b, (0.48f + 0.42f * pulse) * pAlpha), 4)) {
+                    rt->DrawGeometry(_cachedFillGeom.get(), rimBr, 1.25f);
+                }
+            } else if (_settings.displayMode == NotchDisplayMode::FloatingPill && edgeBrush && lensRatio < 0.2) {
                 rt->DrawGeometry(_cachedFillGeom.get(), edgeBrush, 0.8f);
             }
 
@@ -1364,7 +1481,16 @@ void NotchWindow::OnMouseMove(int xPx, int yPx) {
         if (_visualState == IslandVisualState::NotificationPeek) {
             if (_peekTimeoutPaused) {
                 _peekTimeoutPaused = false;
-                SetTimer(_hwnd, kTimerNotifPeekTimeout, std::min(1600, std::max(800, _settings.notificationPopupDurationMs)), nullptr);
+                int resumeMs = std::min(1600, std::max(800, _settings.notificationPopupDurationMs));
+                _notifPeekResumeBase = _notifPeekRemainRatio;
+                _notifPeekStart = std::chrono::steady_clock::now();
+                _notifPeekDurationSec = resumeMs / 1000.0;
+                if (!_notifPeekAnimActive && _hwnd) {
+                    EnsureAnimLoopStarted();
+                    _notifPeekAnimActive = true;
+                    SetAnimLoopActive(true);
+                }
+                SetTimer(_hwnd, kTimerNotifPeekTimeout, resumeMs, nullptr);
             }
         } else if (_visualState == IslandVisualState::SystemOsdPeek) {
             if (_peekTimeoutPaused && _draggingSliderAction.empty()) {
@@ -1403,7 +1529,16 @@ void NotchWindow::OnMouseLeave() {
 
     if (_visualState == IslandVisualState::NotificationPeek) {
         _peekTimeoutPaused = false;
-        SetTimer(_hwnd, kTimerNotifPeekTimeout, std::min(1600, std::max(800, _settings.notificationPopupDurationMs)), nullptr);
+        int resumeMs = std::min(1600, std::max(800, _settings.notificationPopupDurationMs));
+        _notifPeekResumeBase = _notifPeekRemainRatio;
+        _notifPeekStart = std::chrono::steady_clock::now();
+        _notifPeekDurationSec = resumeMs / 1000.0;
+        if (!_notifPeekAnimActive && _hwnd) {
+            EnsureAnimLoopStarted();
+            _notifPeekAnimActive = true;
+            SetAnimLoopActive(true);
+        }
+        SetTimer(_hwnd, kTimerNotifPeekTimeout, resumeMs, nullptr);
         return;
     }
     if (_visualState == IslandVisualState::SystemOsdPeek) {
@@ -1609,6 +1744,7 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             bool trackChanged = false;
             if (!_mediaState.hasSession) {
                 _lastMediaTrackKey.clear();
+                _lastLyricsReqDurSec = 0.0;
                 _lyricsResult = {};
                 _lyrics.Clear();
                 _musicUserPinnedLyrics = false;
@@ -1624,6 +1760,7 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 if (key != _lastMediaTrackKey) {
                     bool hadTrackBefore = !_lastMediaTrackKey.empty();
                     _lastMediaTrackKey = key;
+                    _lastLyricsReqDurSec = _mediaState.durationSec;
                     trackChanged = hadTrackBefore && !key.empty();
                     _lyricsResult = {};
                     _lyricsScrollOffset = 0.0f;
@@ -1640,6 +1777,12 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         _trackPeekUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(3200);
                         SetAutoHidden(false, false, false);
                     }
+                } else if (_settings.enableMediaModule && _lastLyricsReqDurSec <= 5.0 && _mediaState.durationSec > 5.0) {
+                    _lastLyricsReqDurSec = _mediaState.durationSec;
+                    if (_lyricsResult.notFound || !_lyricsResult.isSynced || _lyricsResult.durationDiffSec > 3.5) {
+                        _lyrics.RequestLyrics(_mediaState.title, _mediaState.artist, _mediaState.albumTitle,
+                                              _mediaState.durationSec, _settings.enableAsianLyricsSources, true);
+                    }
                 }
             }
             if (_visualState == IslandVisualState::Collapsed && !_isAutoHidden) {
@@ -1652,6 +1795,7 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     TriggerBubblePulse(44.0, 18.0, 2.5);
                 }
             }
+            SyncLyricsPanelAnim(true);
             SyncAnimatedTimers();
             Render();
             return 0;
@@ -1661,11 +1805,12 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             _lyricsResult = _lyrics.CurrentResult();
             _lyricsScrollOffset = 0.0f;
             _lyricsManualScroll = false;
+            SyncLyricsPanelAnim(true);
             if (_visualState == IslandVisualState::Collapsed && !_isAutoHidden) {
                 double w = 0, h = 0;
                 GetTargetDimensions(IslandVisualState::Collapsed, w, h);
-                if (std::abs(w - _targetW) > 1.5) {
-                    StartSpring(w, h, GetTargetCornerRadius(IslandVisualState::Collapsed), false);
+                if (std::abs(w - _targetW) > 1.0) {
+                    StartSpring(w, h, GetTargetCornerRadius(IslandVisualState::Collapsed), false, false);
                 }
             }
             Render();
@@ -1705,16 +1850,18 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         _hasQueuedPeekNotif = true;
                         return 0;
                     }
+                    int durMs = std::max(1500, _settings.notificationPopupDurationMs);
                     bool wasNotifPeek = (_visualState == IslandVisualState::NotificationPeek);
                     _peekNotif = *item;
                     _hasPeekNotif = true;
                     _peekTimeoutPaused = false;
                     SetAutoHidden(false, _isAutoHideFullscreen, true);
                     TransitionToState(IslandVisualState::NotificationPeek);
+                    StartNotifPeekAnim(durMs);
                     if (wasNotifPeek) {
                         TriggerBubblePulse(56.0, 24.0, 3.0);
                     }
-                    SetTimer(hwnd, kTimerNotifPeekTimeout, std::max(1500, _settings.notificationPopupDurationMs), nullptr);
+                    SetTimer(hwnd, kTimerNotifPeekTimeout, durMs, nullptr);
                 }
             }
             return 0;
@@ -1875,12 +2022,12 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 Win32Helper::TrimProcessWorkingSet();
             } else if (wParam == kTimerEqualizer) {
                 ++_eqTick;
-                if (_visualState == IslandVisualState::Collapsed && !_isAutoHidden && !_springActive &&
+                if (_visualState == IslandVisualState::Collapsed && !_isAutoHidden &&
                     ShouldShowMediaInCollapsedPill()) {
                     double w = 0, h = 0;
                     GetTargetDimensions(IslandVisualState::Collapsed, w, h);
-                    if (std::abs(w - _targetW) > 6.0) {
-                        StartSpring(w, h, GetTargetCornerRadius(IslandVisualState::Collapsed), false);
+                    if (std::abs(w - _targetW) > 1.0) {
+                        StartSpring(w, h, GetTargetCornerRadius(IslandVisualState::Collapsed), false, false);
                     }
                 }
                 Render();
@@ -1901,12 +2048,14 @@ LRESULT NotchWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 if (_visualState == IslandVisualState::SystemOsdPeek && !_peekTimeoutPaused && _draggingSliderAction.empty()) {
                     if (_hasQueuedPeekNotif && _settings.enableNotificationPopup &&
                         !(_isAutoHideFullscreen && !_settings.showNotificationsInFullscreen)) {
+                        int durMs = std::max(1500, _settings.notificationPopupDurationMs);
                         _peekNotif = _queuedPeekNotif;
                         _hasPeekNotif = true;
                         _hasQueuedPeekNotif = false;
                         _peekTimeoutPaused = false;
                         TransitionToState(IslandVisualState::NotificationPeek);
-                        SetTimer(hwnd, kTimerNotifPeekTimeout, std::max(1500, _settings.notificationPopupDurationMs), nullptr);
+                        StartNotifPeekAnim(durMs);
+                        SetTimer(hwnd, kTimerNotifPeekTimeout, durMs, nullptr);
                     } else {
                         _hasQueuedPeekNotif = false;
                         TransitionToState(IslandVisualState::Collapsed);

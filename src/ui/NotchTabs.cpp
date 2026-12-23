@@ -46,26 +46,7 @@ std::wstring ResolveShelfDisplayName(const std::string& pathUtf8) {
 }
 
 D2D1_COLOR_F ResolveNotifBadgeColor(const std::string& appName, float alpha) {
-    std::string lower = appName;
-    for (char& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    auto hexCol = [&](uint8_t r, uint8_t g, uint8_t b) {
-        return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, alpha);
-    };
-    if (lower.find("whatsapp") != std::string::npos) return hexCol(0x34, 0xD3, 0x99);
-    if (lower.find("discord") != std::string::npos) return hexCol(0x81, 0x8C, 0xF8);
-    if (lower.find("steam") != std::string::npos || lower.find("code") != std::string::npos ||
-        lower.find("telegram") != std::string::npos || lower.find("antigravity") != std::string::npos) {
-        return hexCol(0x38, 0xBD, 0xF8);
-    }
-    if (lower.find("snip") != std::string::npos || lower.find("screen") != std::string::npos) return hexCol(0xFB, 0xBF, 0x24);
-    if (lower.find("security") != std::string::npos || lower.find("defender") != std::string::npos) return hexCol(0xF8, 0x71, 0x71);
-    if (lower.find("claude") != std::string::npos) return hexCol(0xF5, 0x9E, 0x0B);
-    if (lower.find("chatgpt") != std::string::npos || lower.find("openai") != std::string::npos) return hexCol(0x10, 0xB9, 0x81);
-    if (lower.find("mail") != std::string::npos || lower.find("outlook") != std::string::npos ||
-        lower.find("pillnotch") != std::string::npos) {
-        return hexCol(0x60, 0xA5, 0xFA);
-    }
-    return hexCol(0xA7, 0x8B, 0xFA);
+    return NotchWindow::ResolveNotifAccentColor(appName, alpha);
 }
 
 std::wstring FormatSpeedExact(double bps) {
@@ -336,6 +317,7 @@ void NotchWindow::SwitchToTabIndex(int newIdx, int directionHint) {
     std::string oldKey = CurrentTabKey();
     int dir = (directionHint != 0) ? directionHint : ((newIdx > oldIdx) ? 1 : -1);
     _currentTabIdx = newIdx;
+    SyncLyricsPanelAnim(false);
 
     if (_visualState == IslandVisualState::Expanded && !_isAutoHidden && _hwnd) {
         _prevTabKey = oldKey;
@@ -701,6 +683,66 @@ winrt::com_ptr<ID2D1Bitmap> NotchWindow::EnsureMediaArtBitmap() {
     _cachedArtBitmap = _d2d.CreateBitmapFromBgra(_mediaState.artWidth, _mediaState.artHeight, _mediaState.artBgra->data());
     _cachedArtVersion = _mediaState.artVersion;
     return _cachedArtBitmap;
+}
+
+D2D1_COLOR_F NotchWindow::ResolveNotifAccentColor(const std::string& appName, float alpha) {
+    std::string lower = appName;
+    for (char& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    auto hexCol = [&](uint8_t r, uint8_t g, uint8_t b) {
+        return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, alpha);
+    };
+    if (lower.find("whatsapp") != std::string::npos) return hexCol(0x25, 0xD3, 0x66);
+    if (lower.find("discord") != std::string::npos) return hexCol(0x81, 0x8C, 0xF8);
+    if (lower.find("telegram") != std::string::npos) return hexCol(0x38, 0xBD, 0xF8);
+    if (lower.find("instagram") != std::string::npos) return hexCol(0xF4, 0x72, 0xB6);
+    if (lower.find("messenger") != std::string::npos) return hexCol(0x60, 0xA5, 0xFA);
+    if (lower.find("youtube") != std::string::npos) return hexCol(0xF8, 0x71, 0x71);
+    if (lower.find("spotify") != std::string::npos) return hexCol(0x22, 0xC5, 0x5E);
+    if (lower.find("steam") != std::string::npos || lower.find("code") != std::string::npos ||
+        lower.find("antigravity") != std::string::npos) {
+        return hexCol(0x38, 0xBD, 0xF8);
+    }
+    if (lower.find("snip") != std::string::npos || lower.find("screen") != std::string::npos ||
+        lower.find("claude") != std::string::npos) {
+        return hexCol(0xFB, 0xBF, 0x24);
+    }
+    if (lower.find("security") != std::string::npos || lower.find("defender") != std::string::npos) return hexCol(0xF8, 0x71, 0x71);
+    if (lower.find("chatgpt") != std::string::npos || lower.find("openai") != std::string::npos) return hexCol(0x10, 0xB9, 0x81);
+    if (lower.find("timer") != std::string::npos) return hexCol(0x22, 0xD3, 0xEE);
+    if (lower.find("firefox") != std::string::npos || lower.find("brave") != std::string::npos) return hexCol(0xFB, 0x92, 0x3C);
+    if (lower.find("mail") != std::string::npos || lower.find("outlook") != std::string::npos ||
+        lower.find("chrome") != std::string::npos || lower.find("edge") != std::string::npos ||
+        lower.find("pillnotch") != std::string::npos) {
+        return hexCol(0x60, 0xA5, 0xFA);
+    }
+
+    // Deterministic vibrant accent color for any other app so it never blends into dark backgrounds
+    static const uint32_t kPalette[] = {
+        0x60A5FAu, 0x34D399u, 0xA78BFAu, 0x38BDF8u, 0xF472B6u, 0xFBBF24u, 0x2DD4BFu
+    };
+    uint32_t h = 2166136261u;
+    for (unsigned char c : lower) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    uint32_t rgb = kPalette[h % (sizeof(kPalette) / sizeof(kPalette[0]))];
+    return hexCol(static_cast<uint8_t>((rgb >> 16) & 0xFF),
+                  static_cast<uint8_t>((rgb >> 8) & 0xFF),
+                  static_cast<uint8_t>(rgb & 0xFF));
+}
+
+winrt::com_ptr<ID2D1Bitmap> NotchWindow::EnsureNotifAvatarBitmap() {
+    if (_peekNotif.imagePath.empty()) {
+        _cachedNotifAvatarBitmap = nullptr;
+        _cachedNotifAvatarPath.clear();
+        return nullptr;
+    }
+    if (_cachedNotifAvatarPath == _peekNotif.imagePath) {
+        return _cachedNotifAvatarBitmap;
+    }
+    _cachedNotifAvatarPath = _peekNotif.imagePath;
+    _cachedNotifAvatarBitmap = _d2d.CreateBitmapFromFileSquare(Utf8ToWide(_peekNotif.imagePath), 96);
+    return _cachedNotifAvatarBitmap;
 }
 
 winrt::com_ptr<ID2D1Bitmap> NotchWindow::EnsureFileIconBitmap(const std::string& pathUtf8) {
@@ -1153,44 +1195,161 @@ void NotchWindow::RenderCollapsedContent(ID2D1DCRenderTarget* rt, float ox, floa
 }
 
 void NotchWindow::RenderNotificationPeek(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t) {
-    D2D1_COLOR_F badgeFg = ResolveNotifBadgeColor(_peekNotif.appName, alpha);
-    D2D1_COLOR_F badgeBg = D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, 0.16f * alpha);
+    D2D1_COLOR_F badgeFg = ResolveNotifAccentColor(_peekNotif.appName, alpha);
+    float pulse = static_cast<float>(_notifPeekPulse);
 
     ID2D1SolidColorBrush* whiteBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha), 0);
-    ID2D1SolidColorBrush* mutedBrush = _d2d.SolidBrush(D2D1::ColorF(0.58f, 0.64f, 0.72f, alpha), 1);
-    ID2D1SolidColorBrush* iconBgBrush = _d2d.SolidBrush(badgeBg, 2);
+    ID2D1SolidColorBrush* bodyBrush = _d2d.SolidBrush(D2D1::ColorF(0.86f, 0.90f, 0.96f, alpha), 1);
+    ID2D1SolidColorBrush* mutedBrush = _d2d.SolidBrush(D2D1::ColorF(0.60f, 0.66f, 0.75f, alpha), 2);
+    ID2D1SolidColorBrush* accentBrush = _d2d.SolidBrush(badgeFg, 3);
 
     PushHit(_hits, ox, oy, w, h, "notif_peek_open");
 
-    float bx = ox + 14.0f;
-    float by = oy + (h - 26.0f) * 0.5f;
-    if (iconBgBrush) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 26.0f, by + 26.0f), 7.0f, 7.0f), iconBgBrush);
-    DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabNotifications, bx + 6.5f, by + 6.5f, 13.0f, badgeFg, false, 1.35f);
+    float avatarSize = 36.0f;
+    float bx = ox + 13.0f;
+    float by = oy + (h - 4.0f - avatarSize) * 0.5f;
 
-    float tx = bx + 36.0f;
-    float tw = w - 82.0f;
-    std::wstring headline = Utf8ToWide(_peekNotif.appName + "  \xE2\x80\xA2  " + _peekNotif.title);
-    std::wstring body = Utf8ToWide(_peekNotif.body.empty() ? _peekNotif.timeText : _peekNotif.body);
-    if (_smallBoldLeftFmt && _smallLeftFmt) {
-        if (whiteBrush) {
-            rt->DrawTextW(headline.c_str(), static_cast<UINT32>(headline.size()), _smallBoldLeftFmt.get(),
-                D2D1::RectF(tx, oy + 9.0f, tx + tw, oy + 26.0f), whiteBrush);
-        }
-        if (mutedBrush) {
-            rt->DrawTextW(body.c_str(), static_cast<UINT32>(body.size()), _smallLeftFmt.get(),
-                D2D1::RectF(tx, oy + 26.0f, tx + tw, oy + h - 8.0f), mutedBrush);
+    // Left Avatar (contact photo / toast logo if present, otherwise luminous branded badge)
+    auto avatarBmp = EnsureNotifAvatarBitmap();
+    float badgeRadius = avatarBmp
+        ? (_peekNotif.imageHintCropCircle ? (avatarSize * 0.5f) : 10.0f)
+        : 11.0f;
+
+    // Entrance pulse ripple matching the exact corner radius of the avatar/badge
+    if (pulse > 0.02f) {
+        float expand = 2.0f + (1.0f - pulse) * 10.0f;
+        float ripR = badgeRadius + expand;
+        if (auto* rippleBr = _d2d.SolidBrush(D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, 0.50f * pulse * alpha), 6)) {
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(bx - expand, by - expand, bx + avatarSize + expand, by + avatarSize + expand), ripR, ripR),
+                rippleBr, 1.35f);
         }
     }
 
-    float dx = ox + w - 29.0f;
-    float dy = oy + (h - 19.0f) * 0.5f;
-    bool closeHov = IsPointInRect(_hoverDipX, _hoverDipY, dx - 2, dy - 2, 23, 23);
-    if (ID2D1SolidColorBrush* closeBgBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (closeHov ? 0.16f : 0.08f) * alpha), 3)) {
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(dx, dy, dx + 19.0f, dy + 19.0f), 9.5f, 9.5f), closeBgBrush);
+    if (avatarBmp) {
+        float avR = badgeRadius;
+        DrawRoundedBitmap(rt, avatarBmp.get(), bx, by, avatarSize, avatarSize, avR, alpha);
+        if (auto* ringBr = _d2d.SolidBrush(D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, (0.65f + 0.30f * pulse) * alpha), 7)) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + avatarSize, by + avatarSize), avR, avR), ringBr, 1.25f);
+        }
+        // Small glowing app-color badge dot at bottom-right of avatar
+        float dotX = bx + avatarSize - 3.0f;
+        float dotY = by + avatarSize - 3.0f;
+        if (auto* blkBr = _d2d.SolidBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, alpha), 8)) {
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), 5.6f, 5.6f), blkBr);
+        }
+        if (accentBrush) {
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), 4.0f, 4.0f), accentBrush);
+        }
+    } else {
+        float rBadge = 11.0f;
+        if (auto* bgBr = _d2d.SolidBrush(D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, (0.22f + 0.12f * pulse) * alpha), 7)) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + avatarSize, by + avatarSize), rBadge, rBadge), bgBr);
+        }
+        if (auto* bdBr = _d2d.SolidBrush(D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, (0.55f + 0.35f * pulse) * alpha), 8)) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + avatarSize, by + avatarSize), rBadge, rBadge), bdBr, 1.15f);
+        }
+
+        std::string lowApp = _peekNotif.appName;
+        for (char& c : lowApp) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lowApp.find("timer") != std::string::npos) {
+            DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabTimer, bx + 9.0f, by + 9.0f, 18.0f, badgeFg, false, 1.55f);
+        } else if (lowApp == "windows" || lowApp == "pillnotch" || lowApp.empty()) {
+            DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::TabNotifications, bx + 9.0f, by + 9.0f, 18.0f, badgeFg, false, 1.55f);
+        } else {
+            std::wstring wApp = Utf8ToWide(_peekNotif.appName);
+            std::wstring initCh = L"N";
+            for (wchar_t chA : wApp) {
+                if (chA > L' ') { initCh = std::wstring(1, static_cast<wchar_t>(towupper(chA))); break; }
+            }
+            IDWriteTextFormat* initFmt = _titleFmt ? _titleFmt.get() : _smallBoldLeftFmt.get();
+            if (initFmt && accentBrush) {
+                rt->DrawTextW(initCh.c_str(), 1, initFmt, D2D1::RectF(bx, by, bx + avatarSize, by + avatarSize), accentBrush);
+            }
+            // Tiny glowing accent dot at top-right of initial badge
+            float dotX = bx + avatarSize - 2.5f;
+            float dotY = by + 2.5f;
+            if (auto* blkBr = _d2d.SolidBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, alpha), 9)) {
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), 4.6f, 4.6f), blkBr);
+            }
+            if (accentBrush) {
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), 3.1f, 3.1f), accentBrush);
+            }
+        }
     }
-    DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CloseX, dx + 5.0f, dy + 5.0f, 9.0f,
-                   D2D1::ColorF(0.85f, 0.88f, 0.94f, alpha), false, 1.35f);
-    PushHit(_hits, dx - 2.0f, dy - 2.0f, 23.0f, 23.0f, "notif_peek_dismiss", _peekNotif.id);
+
+    // Close button on far right
+    float dx = ox + w - 31.0f;
+    float dy = oy + (h - 4.0f - 20.0f) * 0.5f;
+    bool closeHov = IsPointInRect(_hoverDipX, _hoverDipY, dx - 2.0f, dy - 2.0f, 24.0f, 24.0f);
+    if (ID2D1SolidColorBrush* closeBgBrush = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (closeHov ? 0.20f : 0.09f) * alpha), 9)) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(dx, dy, dx + 20.0f, dy + 20.0f), 10.0f, 10.0f), closeBgBrush);
+    }
+    DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::CloseX, dx + 5.5f, dy + 5.5f, 9.0f,
+                   D2D1::ColorF(0.90f, 0.93f, 0.98f, alpha), false, 1.4f);
+    PushHit(_hits, dx - 2.0f, dy - 2.0f, 24.0f, 24.0f, "notif_peek_dismiss", _peekNotif.id);
+
+    // 3-tier readable text column: [App Pill + Time] / [Bold Sender Title] / [Bright Message Body]
+    float tx = bx + avatarSize + 10.0f;
+    float textRight = dx - 8.0f;
+    float tw = std::max(60.0f, textRight - tx);
+
+    std::string appLabel = _peekNotif.appName.empty() ? "Notifikasi" : _peekNotif.appName;
+    std::wstring wAppLabel = Utf8ToWide(appLabel);
+    std::wstring wTime = Utf8ToWide(_peekNotif.timeText);
+    std::string titleStr = _peekNotif.title.empty() ? appLabel : _peekNotif.title;
+    std::wstring wTitle = Utf8ToWide(titleStr);
+    bool hasBody = !_peekNotif.body.empty();
+    std::wstring wBody = Utf8ToWide(_peekNotif.body);
+
+    float metaY = hasBody ? (oy + 7.0f) : (oy + 12.0f);
+    float pillH = 14.0f;
+    float tagTextW = _microFmt ? static_cast<float>(MeasureTextWidthDip(appLabel, _microFmt.get(), 110.0)) : 48.0f;
+    float pillW = std::min(tw - 34.0f, std::max(30.0f, std::ceil(tagTextW) + 12.0f));
+    if (pillW > 20.0f) {
+        if (auto* pillBg = _d2d.SolidBrush(D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, 0.19f * alpha), 10)) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tx, metaY, tx + pillW, metaY + pillH), 5.0f, 5.0f), pillBg);
+        }
+        if (auto* pillBd = _d2d.SolidBrush(D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, 0.42f * alpha), 11)) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tx, metaY, tx + pillW, metaY + pillH), 5.0f, 5.0f), pillBd, 0.75f);
+        }
+        IDWriteTextFormat* tagFmt = _centeredSmallFmt ? _centeredSmallFmt.get() : _microFmt.get();
+        if (tagFmt && accentBrush) {
+            rt->DrawTextW(wAppLabel.c_str(), static_cast<UINT32>(wAppLabel.size()), tagFmt,
+                D2D1::RectF(tx + 3.0f, metaY - 0.5f, tx + pillW - 3.0f, metaY + pillH), accentBrush);
+        }
+    }
+    if (!wTime.empty() && _microFmt && mutedBrush && tx + pillW + 24.0f < textRight) {
+        std::wstring timeDisp = L"\x00B7  " + wTime;
+        rt->DrawTextW(timeDisp.c_str(), static_cast<UINT32>(timeDisp.size()), _microFmt.get(),
+            D2D1::RectF(tx + pillW + 6.0f, metaY, textRight, metaY + pillH), mutedBrush);
+    }
+
+    float titleY = hasBody ? (oy + 22.0f) : (oy + 30.0f);
+    if (_smallBoldLeftFmt && whiteBrush) {
+        rt->DrawTextW(wTitle.c_str(), static_cast<UINT32>(wTitle.size()), _smallBoldLeftFmt.get(),
+            D2D1::RectF(tx, titleY, textRight, titleY + 17.0f), whiteBrush);
+    }
+    if (hasBody && _smallLeftFmt && bodyBrush) {
+        rt->DrawTextW(wBody.c_str(), static_cast<UINT32>(wBody.size()), _smallLeftFmt.get(),
+            D2D1::RectF(tx, oy + 38.5f, textRight, oy + h - 7.5f), bodyBrush);
+    }
+
+    // Smooth bottom countdown progress bar in app color (pauses on hover)
+    float barInset = 18.0f;
+    float barX = ox + barInset;
+    float barW = std::max(24.0f, w - barInset * 2.0f);
+    float barY = oy + h - 4.2f;
+    float barH = 2.4f;
+    if (auto* trBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.09f * alpha), 12)) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + barW, barY + barH), 1.2f, 1.2f), trBr);
+    }
+    float remain = std::clamp(static_cast<float>(_notifPeekRemainRatio), 0.0f, 1.0f);
+    if (remain > 0.01f) {
+        if (auto* fgBr = _d2d.SolidBrush(D2D1::ColorF(badgeFg.r, badgeFg.g, badgeFg.b, 0.85f * alpha), 13)) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + barW * remain, barY + barH), 1.2f, 1.2f), fgBr);
+        }
+    }
 }
 
 void NotchWindow::RenderSystemOsdPeek(ID2D1DCRenderTarget* rt, float ox, float oy, float w, float h, float alpha, uint32_t accentArgb) {
@@ -1439,13 +1598,17 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         if (hasTransform) rt->SetTransform(D2D1::Matrix3x2F::Translation(slideDx, 0.0f));
 
     // =========================================================================
-    // 1. TAB MUSIC & LYRICS (Frameless Lyrics Drawer)
+    // 1. TAB MUSIC & LYRICS (Frameless Lyrics Drawer with Smooth Spring Reveal)
     // =========================================================================
     if (activeKey == "TabMusic") {
         const std::string& style = _settings.musicViewStyle;
         bool showLyricsCol = ShouldShowMusicLyricsPanel();
-        bool isSplitLyrics = showLyricsCol && (style != "CompactStrip");
-        float leftW = isSplitLyrics ? (cw * 0.465f) : cw;
+        bool isCompactStrip = (style == "CompactStrip");
+        float lp = std::clamp(static_cast<float>(_lyricsPanelAnim), 0.0f, 1.0f);
+        float lpSpring = std::clamp(static_cast<float>(_lyricsPanelAnim), 0.0f, 1.035f);
+        bool isSplitMode = !isCompactStrip;
+        float splitLeftW = cw * 0.465f;
+        float leftW = isSplitMode ? std::clamp(cw + (splitLeftW - cw) * lpSpring, cw * 0.44f, cw) : cw;
 
         if (!_mediaState.hasSession) {
             float vy = cy + (ch - 50.0f) * 0.5f;
@@ -1460,7 +1623,7 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
         } else {
             double posSec = _mediaState.GetEstimatedPositionSec();
             double durSec = std::max(0.0, _mediaState.durationSec);
-            float artSize = (style == "CompactStrip") ? 36.0f : (style == "PlayerFocus" ? 50.0f : 44.0f);
+            float artSize = isCompactStrip ? 36.0f : (style == "PlayerFocus" ? 50.0f : 44.0f);
             float blockY = cy + std::max(0.0f, (ch - (artSize + 44.0f)) * 0.5f);
 
             // Album Art with concentric Vinyl fallback
@@ -1517,13 +1680,14 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             float ctrlY = scrY + 8.0f;
             {
                 bool lyrHov = IsPointInRect(_hoverDipX, _hoverDipY, cx, ctrlY + 1, 22, 22);
-                if (showLyricsCol || lyrHov) {
-                    if (auto* lbg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, (lyrHov ? 0.16f : 0.09f) * alpha), 9)) {
+                float btnBgA = lyrHov ? 0.16f : (0.09f * lp);
+                if (btnBgA > 0.004f) {
+                    if (auto* lbg = _d2d.SolidBrush(D2D1::ColorF(1, 1, 1, btnBgA * alpha), 9)) {
                         rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, ctrlY + 1, cx + 22, ctrlY + 23), 11, 11), lbg);
                     }
                 }
                 DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::LyricsBubble, cx + 3.5f, ctrlY + 5.0f, 15.0f,
-                               D2D1::ColorF(1, 1, 1, (showLyricsCol ? 0.96f : 0.55f) * alpha), showLyricsCol, 1.25f);
+                               D2D1::ColorF(1, 1, 1, (0.55f + 0.41f * lp) * alpha), showLyricsCol, 1.25f);
                 if (!_lyricsResult.lines.empty()) {
                     rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 18.5f, ctrlY + 4.5f), 2.3f, 2.3f), accentBrush);
                 }
@@ -1551,69 +1715,101 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::MediaNext, ctrlCx + 24.5f, ctrlY + 4.5f, 13.0f, D2D1::ColorF(1, 1, 1, alpha), true);
             PushHit(_hits, ctrlCx + 20, ctrlY, 22, 22, "music_next");
 
-            // Mini Equalizer only when right Split Lyrics column is closed
-            if (!isSplitLyrics && style != "CompactStrip" && _mediaState.isPlaying) {
+            // Mini Equalizer fades smoothly as Split Lyrics column opens/closes
+            float eqFade = isSplitMode ? std::clamp(1.0f - lp * 2.2f, 0.0f, 1.0f) : 0.0f;
+            if (eqFade > 0.02f && _mediaState.isPlaying) {
                 float meqX = cx + leftW - 18.0f;
                 float meqMidY = ctrlY + 11.0f;
                 if (meqX > ctrlCx + 44.0f) {
-                    for (int b = 0; b < 4; ++b) {
-                        float bh = 3.5f + 7.5f * (0.5f + 0.5f * std::sin((_eqTick * 0.7f) + b * 1.4f));
-                        float bx = meqX + b * 3.6f;
-                        rt->FillRoundedRectangle(
-                            D2D1::RoundedRect(D2D1::RectF(bx, meqMidY - bh * 0.5f, bx + 1.8f, meqMidY + bh * 0.5f), 0.9f, 0.9f),
-                            whiteBrush);
+                    if (auto* eqBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, eqFade * alpha), 10)) {
+                        for (int b = 0; b < 4; ++b) {
+                            float bh = 3.5f + 7.5f * (0.5f + 0.5f * std::sin((_eqTick * 0.7f) + b * 1.4f));
+                            float bx = meqX + b * 3.6f;
+                            rt->FillRoundedRectangle(
+                                D2D1::RoundedRect(D2D1::RectF(bx, meqMidY - bh * 0.5f, bx + 1.8f, meqMidY + bh * 0.5f), 0.9f, 0.9f),
+                                eqBr);
+                        }
                     }
                 }
             }
 
-            // Crisp 1px vertical divider (#1FFFFFFF, height 84)
-            if (isSplitLyrics) {
-                float divTop = cy + std::max(4.0f, (ch - 84.0f) * 0.5f);
-                rt->FillRectangle(D2D1::RectF(cx + leftW + 5.0f, divTop, cx + leftW + 6.0f, divTop + std::min(84.0f, ch - 8.0f)), trackBrush);
+            // Crisp 1px vertical divider (#1FFFFFFF, grows smoothly from center as lyrics drawer opens)
+            if (isSplitMode && lp > 0.02f) {
+                float fullDivH = std::min(84.0f, ch - 8.0f);
+                float divH = fullDivH * (0.35f + 0.65f * lp);
+                float divTop = cy + (ch - divH) * 0.5f;
+                if (auto* divBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.13f * lp * alpha), 10)) {
+                    rt->FillRectangle(D2D1::RectF(cx + leftW + 5.0f, divTop, cx + leftW + 6.0f, divTop + divH), divBr);
+                }
             }
 
-            // FRAMELESS Lyrics Drawer (only when lyrics exist OR user pressed Show Lyrics; no source badge or status clutter)
-            if (showLyricsCol) {
-                float lx = isSplitLyrics ? (cx + leftW + 12.0f) : cx;
-                float ly = isSplitLyrics ? (cy + 1.0f) : (ctrlY + 26.0f);
-                float lw = isSplitLyrics ? (cw - leftW - 12.0f) : cw;
-                float lh = std::max(16.0f, (cy + ch) - ly);
-                if (lw > 32.0f && lh >= 16.0f) {
-                    if (!isSplitLyrics) {
-                        FillGlassCard(rt, lx, ly, lw, lh, 8.0f, false, alpha);
-                        if (_lyricsResult.isLoading && _subFmt) {
-                            rt->DrawTextW(L"Mencari lirik...", 16, _subFmt.get(), D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), mutedBrush);
-                        } else if (_lyricsResult.lines.empty() && _subFmt) {
+            // FRAMELESS Lyrics Drawer (animated slide + clip + fade)
+            if (lp > 0.01f) {
+                float lyricsAlpha = alpha * std::clamp((lp - 0.10f) / 0.90f, 0.0f, 1.0f);
+                bool allowLyricsHits = showLyricsCol && lp > 0.55f;
+                ID2D1SolidColorBrush* lWhiteBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, lyricsAlpha), 10);
+                ID2D1SolidColorBrush* lMutedBr = _d2d.SolidBrush(D2D1::ColorF(0.62f, 0.66f, 0.74f, lyricsAlpha), 11);
+                ID2D1SolidColorBrush* lDimBr = _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f * lyricsAlpha), 12);
+                ID2D1SolidColorBrush* lAccentBr = _d2d.SolidBrush(ArgbToColorF(accentArgb, lyricsAlpha), 13);
+
+                if (isCompactStrip) {
+                    float lx = cx;
+                    float lyBase = ctrlY + 26.0f;
+                    float fullLh = std::max(16.0f, (cy + ch) - lyBase);
+                    float visH = fullLh * lp;
+                    float slideY = (1.0f - lp) * 8.0f;
+                    if (visH > 2.0f && lyricsAlpha > 0.01f) {
+                        rt->PushAxisAlignedClip(D2D1::RectF(lx, lyBase, lx + cw, lyBase + visH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        float ly = lyBase + slideY;
+                        FillGlassCard(rt, lx, ly, cw, fullLh, 8.0f, false, lyricsAlpha);
+                        if (_lyricsResult.isLoading && _subFmt && lMutedBr) {
+                            rt->DrawTextW(L"Mencari lirik...", 16, _subFmt.get(), D2D1::RectF(lx + 8, ly, lx + cw - 8, ly + fullLh), lMutedBr);
+                        } else if (_lyricsResult.lines.empty() && _subFmt && lMutedBr) {
                             rt->DrawTextW(_lyricsResult.notFound ? L"Lirik tidak tersedia" : L"Menunggu lirik...", 19, _subFmt.get(),
-                                D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), mutedBrush);
+                                D2D1::RectF(lx + 8, ly, lx + cw - 8, ly + fullLh), lMutedBr);
                         } else {
                             int actIdx = _lyricsResult.isSynced ? LyricsService::FindActiveLineIndex(_lyricsResult.lines, posSec) : 0;
                             int showIdx = std::clamp(actIdx, 0, static_cast<int>(_lyricsResult.lines.size()) - 1);
                             std::wstring txt = Utf8ToWide(_lyricsResult.lines[showIdx].text);
-                            if (_smallBoldLeftFmt) {
+                            if (_smallBoldLeftFmt && lWhiteBr) {
                                 rt->DrawTextW(txt.c_str(), static_cast<UINT32>(txt.size()), _smallBoldLeftFmt.get(),
-                                    D2D1::RectF(lx + 8, ly, lx + lw - 8, ly + lh), whiteBrush);
+                                    D2D1::RectF(lx + 8, ly, lx + cw - 8, ly + fullLh), lWhiteBr);
                             }
                         }
-                    } else {
-                        PushHit(_hits, lx, cy, lw, ch, "lyrics_panel_hover");
-                        bool panelHovered = IsPointInRect(_hoverDipX, _hoverDipY, lx, cy, lw, ch);
+                        rt->PopAxisAlignedClip();
+                    }
+                } else {
+                    float slotX = cx + leftW + 12.0f;
+                    float slotRight = cx + cw;
+                    float slotW = slotRight - slotX;
+                    float fullLw = std::max(32.0f, cw - splitLeftW - 12.0f);
+                    float lx = slotX + (1.0f - lp) * 14.0f;
+                    float ly = cy + 1.0f;
+                    float lh = std::max(16.0f, (cy + ch) - ly);
+                    if (slotW > 4.0f && lh >= 16.0f && lyricsAlpha > 0.01f) {
+                        rt->PushAxisAlignedClip(D2D1::RectF(slotX - 1.0f, cy, slotRight, cy + ch), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        if (allowLyricsHits) {
+                            PushHit(_hits, slotX, cy, slotW, ch, "lyrics_panel_hover");
+                        }
+                        bool panelHovered = allowLyricsHits && IsPointInRect(_hoverDipX, _hoverDipY, slotX, cy, slotW, ch);
                         float bodyY = ly + 2.0f;
                         float bodyH = std::max(16.0f, lh - 2.0f);
 
-                        if (_lyricsResult.isLoading && _subFmt) {
-                            rt->DrawTextW(L"Mencari lirik lagu...", 21, _subFmt.get(), D2D1::RectF(lx, bodyY, lx + lw, bodyY + bodyH), mutedBrush);
-                        } else if (_lyricsResult.lines.empty() && _subFmt) {
+                        if (_lyricsResult.isLoading && _subFmt && lMutedBr) {
+                            rt->DrawTextW(L"Mencari lirik lagu...", 21, _subFmt.get(), D2D1::RectF(lx, bodyY, lx + fullLw, bodyY + bodyH), lMutedBr);
+                        } else if (_lyricsResult.lines.empty() && _subFmt && lMutedBr) {
                             rt->DrawTextW(_lyricsResult.notFound ? L"Lirik tidak ditemukan." : L"Putar lagu untuk melihat lirik.",
                                           _lyricsResult.notFound ? 22 : 30, _subFmt.get(),
-                                          D2D1::RectF(lx, bodyY, lx + lw, bodyY + bodyH), mutedBrush);
-                            float retX = lx + lw - 20.0f;
+                                          D2D1::RectF(lx, bodyY, lx + fullLw, bodyY + bodyH), lMutedBr);
+                            float retX = lx + fullLw - 20.0f;
                             float retY = ly;
-                            bool retHov = IsPointInRect(_hoverDipX, _hoverDipY, retX, retY, 18, 17);
-                            FillSoftPill(rt, retX, retY, 18, 17, 8.5f, retHov, alpha);
+                            bool retHov = allowLyricsHits && IsPointInRect(_hoverDipX, _hoverDipY, retX, retY, 18, 17);
+                            FillSoftPill(rt, retX, retY, 18, 17, 8.5f, retHov, lyricsAlpha);
                             DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::RefreshSpin, retX + 4.0f, retY + 3.5f, 10.0f,
-                                           D2D1::ColorF(0.84f, 0.88f, 0.94f, (retHov ? 0.98f : 0.72f) * alpha), false, 1.25f);
-                            PushHit(_hits, retX - 2, retY - 1, 22, 19, "music_retry_lyrics");
+                                           D2D1::ColorF(0.84f, 0.88f, 0.94f, (retHov ? 0.98f : 0.72f) * lyricsAlpha), false, 1.25f);
+                            if (allowLyricsHits) {
+                                PushHit(_hits, retX - 2, retY - 1, 22, 19, "music_retry_lyrics");
+                            }
                         } else {
                             int actIdx = _lyricsResult.isSynced ? LyricsService::FindActiveLineIndex(_lyricsResult.lines, posSec) : 0;
                             float lineH = 19.5f;
@@ -1625,16 +1821,16 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                             int first = std::max(0, static_cast<int>(scr / lineH));
                             float y0 = bodyY - (scr - first * lineH);
 
-                            rt->PushAxisAlignedClip(D2D1::RectF(lx - 1.0f, bodyY, lx + lw, bodyY + bodyH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                            rt->PushAxisAlignedClip(D2D1::RectF(slotX - 1.0f, bodyY, slotRight, bodyY + bodyH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                             for (int i = first; i < static_cast<int>(_lyricsResult.lines.size()); ++i) {
                                 float ry = y0 + (i - first) * lineH;
                                 if (ry >= bodyY + bodyH) break;
                                 bool isAct = !_lyricsResult.isSynced || (i == actIdx);
-                                bool isHov = _lyricsResult.isSynced &&
-                                             IsPointInRect(_hoverDipX, _hoverDipY, lx, std::max(bodyY, ry), lw - 4.0f, std::min(lineH, (bodyY + bodyH) - ry));
+                                bool isHov = allowLyricsHits && _lyricsResult.isSynced &&
+                                             IsPointInRect(_hoverDipX, _hoverDipY, lx, std::max(bodyY, ry), fullLw - 4.0f, std::min(lineH, (bodyY + bodyH) - ry));
 
                                 if (isHov) {
-                                    FillGlassCard(rt, lx, ry + 0.5f, lw - 6.0f, lineH - 1.5f, 4.0f, true, alpha, true);
+                                    FillGlassCard(rt, lx, ry + 0.5f, fullLw - 6.0f, lineH - 1.5f, 4.0f, true, lyricsAlpha, true);
                                 }
 
                                 std::wstring ltxt = Utf8ToWide(_lyricsResult.lines[i].text);
@@ -1643,39 +1839,42 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                                     ? (_lyricActiveFmt ? _lyricActiveFmt.get() : _smallBoldLeftFmt.get())
                                     : _smallLeftFmt.get();
                                 ID2D1SolidColorBrush* lFg = !isAct
-                                    ? _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (isHov ? 0.85f : 0.44f) * alpha), 9)
+                                    ? _d2d.SolidBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, (isHov ? 0.85f : 0.44f) * lyricsAlpha), 9)
                                     : nullptr;
                                 if (fmt) {
-                                    float textRight = lx + lw - (isHov ? 42.0f : 6.0f);
-                                    rt->DrawTextW(ltxt.c_str(), static_cast<UINT32>(ltxt.size()), fmt,
-                                        D2D1::RectF(lx + 1.0f, ry, textRight, ry + lineH),
-                                        isAct ? whiteBrush : (lFg ? lFg : dimBrush));
+                                    float textRight = lx + fullLw - (isHov ? 42.0f : 6.0f);
+                                    ID2D1SolidColorBrush* drawBr = isAct ? lWhiteBr : (lFg ? lFg : lDimBr);
+                                    if (drawBr) {
+                                        rt->DrawTextW(ltxt.c_str(), static_cast<UINT32>(ltxt.size()), fmt,
+                                            D2D1::RectF(lx + 1.0f, ry, textRight, ry + lineH), drawBr);
+                                    }
                                 }
-                                if (isHov && _microFmt) {
+                                if (isHov && _microFmt && lAccentBr) {
                                     std::wstring ts = L"\x25B6 " + FormatSecondsClock(_lyricsResult.lines[i].timestampSec);
                                     rt->DrawTextW(ts.c_str(), static_cast<UINT32>(ts.size()), _microFmt.get(),
-                                        D2D1::RectF(lx + lw - 41.0f, ry + 4.0f, lx + lw - 4.0f, ry + lineH), accentBrush);
+                                        D2D1::RectF(lx + fullLw - 41.0f, ry + 4.0f, lx + fullLw - 4.0f, ry + lineH), lAccentBr);
                                 }
-                                if (_lyricsResult.isSynced) {
+                                if (allowLyricsHits && _lyricsResult.isSynced) {
                                     float clipTop = std::max(bodyY, ry);
                                     float clipBot = std::min(bodyY + bodyH, ry + lineH);
                                     if (clipBot > clipTop + 2.0f) {
-                                        PushHit(_hits, lx, clipTop, lw - 4.0f, clipBot - clipTop, "lyrics_seek_line", "", i);
+                                        PushHit(_hits, lx, clipTop, fullLw - 4.0f, clipBot - clipTop, "lyrics_seek_line", "", i);
                                     }
                                 }
                             }
                             rt->PopAxisAlignedClip();
                             if (panelHovered) {
-                                DrawSlimScrollbar(rt, lx + lw - 3.5f, bodyY + 2.0f, bodyH - 4.0f, scr, maxScroll, bodyH, alpha);
-                                float retX = lx + lw - 21.0f;
+                                DrawSlimScrollbar(rt, lx + fullLw - 3.5f, bodyY + 2.0f, bodyH - 4.0f, scr, maxScroll, bodyH, lyricsAlpha);
+                                float retX = lx + fullLw - 21.0f;
                                 float retY = ly;
                                 bool retHov = IsPointInRect(_hoverDipX, _hoverDipY, retX, retY, 17, 16);
-                                FillSoftPill(rt, retX, retY, 17, 16, 8.0f, retHov, alpha);
+                                FillSoftPill(rt, retX, retY, 17, 16, 8.0f, retHov, lyricsAlpha);
                                 DrawVectorIcon(rt, _d2d.Factory(), VectorIconId::RefreshSpin, retX + 3.5f, retY + 3.0f, 10.0f,
-                                               D2D1::ColorF(0.85f, 0.90f, 0.96f, (retHov ? 0.98f : 0.72f) * alpha), false, 1.25f);
+                                               D2D1::ColorF(0.85f, 0.90f, 0.96f, (retHov ? 0.98f : 0.72f) * lyricsAlpha), false, 1.25f);
                                 PushHit(_hits, retX - 2, retY - 1, 21, 18, "music_retry_lyrics");
                             }
                         }
+                        rt->PopAxisAlignedClip();
                     }
                 }
             }
@@ -2741,8 +2940,12 @@ void NotchWindow::RenderExpandedTabContent(ID2D1DCRenderTarget* rt, float ox, fl
                                    dHov ? D2D1::ColorF(1.0f, 0.65f, 0.65f, alpha)
                                         : D2D1::ColorF(0.8f, 0.85f, 0.9f, alpha), false, 1.35f);
                 }
-                PushHit(_hits, cx + rowW - 21, ry, 21, rowH - 1.5f, "notif_dismiss", n.id);
-                PushHit(_hits, cx, ry, rowW - 21, rowH - 1.5f, "notif_mark_read");
+                float hitTop = std::max(listY, ry);
+                float hitBot = std::min(listY + listH, ry + rowH - 1.5f);
+                if (hitBot > hitTop + 2.0f) {
+                    PushHit(_hits, cx + rowW - 21.0f, hitTop, 21.0f, hitBot - hitTop, "notif_dismiss", n.id);
+                    PushHit(_hits, cx, hitTop, rowW - 21.0f, hitBot - hitTop, "notif_mark_item_read", n.id);
+                }
 
                 if (!cards && i + 1 < _notifications.size()) {
                     rt->FillRectangle(D2D1::RectF(tx, ry + rowH - 1.5f, cx + rowW - 6, ry + rowH - 0.5f), trackBrush);
@@ -3200,6 +3403,7 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
             _musicUserPinnedLyrics = true;
             _musicUserHidLyrics = false;
         }
+        SyncLyricsPanelAnim(true);
         Render();
         return true;
     }
@@ -3221,6 +3425,7 @@ bool NotchWindow::DispatchHitAction(const UiHitTarget& hit, double, double, bool
         Render();
         return true;
     }
+    if (hit.action == "notif_mark_item_read" && !hit.arg.empty()) { _notif.MarkRead(hit.arg); Render(); return true; }
     if (hit.action == "notif_mark_read") { _notif.MarkAllRead(); Render(); return true; }
     if (hit.action == "notif_clear_all") { _notif.ClearAll(); _notifScrollOffset = 0; Render(); return true; }
     if (hit.action == "notif_dismiss" && !hit.arg.empty()) { _notif.Dismiss(hit.arg); return true; }

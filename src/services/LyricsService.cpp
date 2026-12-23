@@ -629,10 +629,11 @@ bool LyricsService::EvaluateQueryMatch(const TrackQuery& q, const std::string& c
 
     outScore = (titleSim * 100.0) + (artistSim >= 0.0 ? artistSim * 60.0 : 15.0) + (isSynced ? 25.0 : 0.0);
     if (bothHaveDur) {
-        if (durationDiff <= 2.5) outScore += 45.0;
-        else if (durationDiff <= 6.0) outScore += 25.0;
-        else if (durationDiff <= 15.0) outScore += 5.0;
-        else outScore -= 25.0;
+        if (durationDiff <= 1.5) outScore += 65.0;
+        else if (durationDiff <= 3.5) outScore += 45.0;
+        else if (durationDiff <= 7.0) outScore += 18.0;
+        else if (durationDiff <= 15.0) outScore -= 5.0;
+        else outScore -= 35.0;
     }
     return true;
 }
@@ -786,6 +787,221 @@ std::vector<LyricLine> LyricsService::ParseLrc(const std::string& rawLrc) {
     return entries;
 }
 
+namespace {
+
+void AppendUtf8Codepoint(std::string& out, uint32_t cp) {
+    if (cp == 0 || cp > 0x10FFFF) return;
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+std::string DecodeXmlEntities(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '&') {
+            size_t semi = s.find(';', i + 1);
+            if (semi != std::string_view::npos && (semi - i) <= 10) {
+                std::string_view ent = s.substr(i + 1, semi - i - 1);
+                if (ent == "amp") { out.push_back('&'); i = semi; continue; }
+                if (ent == "lt") { out.push_back('<'); i = semi; continue; }
+                if (ent == "gt") { out.push_back('>'); i = semi; continue; }
+                if (ent == "quot") { out.push_back('"'); i = semi; continue; }
+                if (ent == "apos") { out.push_back('\''); i = semi; continue; }
+                if (ent == "nbsp") { out.push_back(' '); i = semi; continue; }
+                if (!ent.empty() && ent[0] == '#') {
+                    try {
+                        uint32_t cp = 0;
+                        if (ent.size() > 2 && (ent[1] == 'x' || ent[1] == 'X')) {
+                            cp = static_cast<uint32_t>(std::stoul(std::string(ent.substr(2)), nullptr, 16));
+                        } else if (ent.size() > 1) {
+                            cp = static_cast<uint32_t>(std::stoul(std::string(ent.substr(1)), nullptr, 10));
+                        }
+                        if (cp > 0) {
+                            AppendUtf8Codepoint(out, cp);
+                            i = semi;
+                            continue;
+                        }
+                    } catch (...) {}
+                }
+            }
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+bool ParseTtmlTimestampSec(std::string_view raw, double& outSec) {
+    std::string t = TrimAscii(raw);
+    if (t.empty()) return false;
+    if (t.back() == 's' || t.back() == 'S') t.pop_back();
+    if (t.empty()) return false;
+    try {
+        size_t c1 = t.find(':');
+        if (c1 == std::string::npos) {
+            outSec = std::max(0.0, std::stod(t));
+            return true;
+        }
+        size_t c2 = t.find(':', c1 + 1);
+        if (c2 == std::string::npos) {
+            double m = std::stod(t.substr(0, c1));
+            double s = std::stod(t.substr(c1 + 1));
+            outSec = std::max(0.0, m * 60.0 + s);
+            return true;
+        }
+        double h = std::stod(t.substr(0, c1));
+        double m = std::stod(t.substr(c1 + 1, c2 - c1 - 1));
+        double s = std::stod(t.substr(c2 + 1));
+        outSec = std::max(0.0, h * 3600.0 + m * 60.0 + s);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::string ExtractXmlAttr(std::string_view tag, std::string_view attrName) {
+    size_t pos = 0;
+    while (pos < tag.size()) {
+        size_t hit = tag.find(attrName, pos);
+        if (hit == std::string_view::npos) return "";
+        pos = hit + attrName.size();
+        if (hit > 0) {
+            unsigned char prev = static_cast<unsigned char>(tag[hit - 1]);
+            if (std::isalnum(prev) || prev == '_' || prev == '-' || prev == ':') continue;
+        }
+        size_t eq = pos;
+        while (eq < tag.size() && (tag[eq] == ' ' || tag[eq] == '\t')) ++eq;
+        if (eq >= tag.size() || tag[eq] != '=') continue;
+        size_t q = eq + 1;
+        while (q < tag.size() && (tag[q] == ' ' || tag[q] == '\t')) ++q;
+        if (q >= tag.size() || (tag[q] != '"' && tag[q] != '\'')) continue;
+        char quote = tag[q];
+        size_t end = tag.find(quote, q + 1);
+        if (end == std::string_view::npos) return "";
+        return std::string(tag.substr(q + 1, end - q - 1));
+    }
+    return "";
+}
+
+} // namespace
+
+std::vector<LyricLine> LyricsService::ParseTtml(const std::string& rawTtml, double& outDurSec) {
+    outDurSec = 0.0;
+    std::vector<LyricLine> lines;
+    if (rawTtml.empty()) return lines;
+
+    // Parse <body dur="..."> if present
+    size_t bodyPos = rawTtml.find("<body");
+    if (bodyPos != std::string::npos) {
+        size_t bodyEnd = rawTtml.find('>', bodyPos);
+        if (bodyEnd != std::string::npos) {
+            std::string durStr = ExtractXmlAttr(std::string_view(rawTtml).substr(bodyPos, bodyEnd - bodyPos), "dur");
+            double d = 0.0;
+            if (ParseTtmlTimestampSec(durStr, d)) outDurSec = d;
+        }
+    }
+
+    size_t pos = 0;
+    while (pos < rawTtml.size()) {
+        size_t pStart = rawTtml.find("<p", pos);
+        if (pStart == std::string::npos) break;
+        if (pStart + 2 >= rawTtml.size()) break;
+        char afterP = rawTtml[pStart + 2];
+        if (afterP != ' ' && afterP != '\t' && afterP != '\r' && afterP != '\n' && afterP != '>') {
+            pos = pStart + 2;
+            continue;
+        }
+        size_t openEnd = rawTtml.find('>', pStart + 2);
+        if (openEnd == std::string::npos) break;
+        if (openEnd > pStart && rawTtml[openEnd - 1] == '/') {
+            pos = openEnd + 1;
+            continue;
+        }
+        size_t closeP = rawTtml.find("</p>", openEnd + 1);
+        if (closeP == std::string::npos) break;
+
+        std::string_view openTag(rawTtml.data() + pStart, openEnd - pStart);
+        std::string beginStr = ExtractXmlAttr(openTag, "begin");
+        double tsSec = 0.0;
+        if (ParseTtmlTimestampSec(beginStr, tsSec)) {
+            std::string_view inner(rawTtml.data() + openEnd + 1, closeP - openEnd - 1);
+            std::string rawText;
+            rawText.reserve(inner.size());
+            int skipSpanDepth = 0;
+            for (size_t i = 0; i < inner.size(); ) {
+                if (inner[i] == '<') {
+                    size_t gt = inner.find('>', i + 1);
+                    if (gt == std::string_view::npos) break;
+                    std::string_view tag = inner.substr(i + 1, gt - i - 1);
+                    bool isClosing = !tag.empty() && tag[0] == '/';
+                    bool isSelfClosing = !tag.empty() && tag.back() == '/';
+                    if (isClosing) {
+                        if (skipSpanDepth > 0 && tag.size() >= 5 && EqualsIgnoreCaseAscii(tag.substr(1, 4), "span")) {
+                            --skipSpanDepth;
+                        }
+                    } else if (!isSelfClosing && tag.size() >= 4 && EqualsIgnoreCaseAscii(tag.substr(0, 4), "span")) {
+                        if (skipSpanDepth > 0) {
+                            ++skipSpanDepth;
+                        } else {
+                            std::string role = ToLowerAscii(ExtractXmlAttr(tag, "ttm:role"));
+                            if (role.find("translation") != std::string::npos || role.find("roman") != std::string::npos) {
+                                skipSpanDepth = 1;
+                            }
+                        }
+                    } else if (skipSpanDepth == 0 && tag.size() >= 2 && EqualsIgnoreCaseAscii(tag.substr(0, 2), "br")) {
+                        rawText.push_back(' ');
+                    }
+                    i = gt + 1;
+                    continue;
+                }
+                if (skipSpanDepth == 0) {
+                    rawText.push_back(inner[i]);
+                }
+                ++i;
+            }
+
+            std::string decoded = DecodeXmlEntities(rawText);
+            std::string collapsed;
+            collapsed.reserve(decoded.size());
+            bool prevSpace = false;
+            for (char c : decoded) {
+                if (c == '\r' || c == '\n' || c == '\t' || c == ' ') {
+                    if (!prevSpace && !collapsed.empty()) {
+                        collapsed.push_back(' ');
+                        prevSpace = true;
+                    }
+                } else {
+                    collapsed.push_back(c);
+                    prevSpace = false;
+                }
+            }
+            collapsed = TrimAscii(collapsed);
+            if (!collapsed.empty() && !IsMetadataCreditLine(collapsed) && !IsInstrumentalPlaceholderLine(collapsed)) {
+                lines.push_back({ tsSec, std::move(collapsed) });
+            }
+        }
+        pos = closeP + 4;
+    }
+
+    std::stable_sort(lines.begin(), lines.end(), [](const LyricLine& a, const LyricLine& b) {
+        return a.timestampSec < b.timestampSec;
+    });
+    return lines;
+}
+
 std::vector<LyricLine> LyricsService::ParsePlainText(const std::string& plain) {
     std::vector<LyricLine> lines;
     for (size_t pos = 0; pos < plain.size(); ) {
@@ -834,11 +1050,22 @@ LyricsResult LyricsService::FetchBestLyrics(
     WinHttpSetOption(hSession, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
 
     auto queries = BuildQueries(rawTitle, rawArtist);
+    LyricsResult bestSynced;
+    bool hasBestSynced = false;
     LyricsResult bestPlain;
     bool hasBestPlain = false;
 
     auto accept = [&](LyricsResult& cand) -> bool {
-        if (cand.isSynced) return true;
+        if (cand.isSynced && !cand.lines.empty()) {
+            if (durationSec <= 5.0 || cand.durationDiffSec <= 3.5) {
+                return true;
+            }
+            if (!hasBestSynced || cand.durationDiffSec < bestSynced.durationDiffSec) {
+                bestSynced = cand;
+                hasBestSynced = true;
+            }
+            return false;
+        }
         if (!hasBestPlain && !cand.lines.empty()) {
             bestPlain = cand;
             hasBestPlain = true;
@@ -847,17 +1074,22 @@ LyricsResult LyricsService::FetchBestLyrics(
     };
 
     LyricsResult tmp;
+    if (TryFetchBetterLyrics(hSession, rawTitle, rawArtist, rawAlbum, queries, durationSec, activeGen, myGen, tmp) && accept(tmp)) {
+        WinHttpCloseHandle(hSession);
+        return tmp;
+    }
+    if (activeGen.load() != myGen) { WinHttpCloseHandle(hSession); return {}; }
     if (TryFetchLrcLib(hSession, rawTitle, rawArtist, rawAlbum, queries, durationSec, activeGen, myGen, tmp) && accept(tmp)) {
         WinHttpCloseHandle(hSession);
         return tmp;
     }
     if (activeGen.load() != myGen) { WinHttpCloseHandle(hSession); return {}; }
-    if (TryFetchSimpMusic(hSession, rawTitle, rawArtist, queries, durationSec, activeGen, myGen, tmp) && accept(tmp)) {
+    if (TryFetchMegalobiz(hSession, rawTitle, rawArtist, queries, durationSec, activeGen, myGen, tmp) && accept(tmp)) {
         WinHttpCloseHandle(hSession);
         return tmp;
     }
     if (activeGen.load() != myGen) { WinHttpCloseHandle(hSession); return {}; }
-    if (TryFetchMegalobiz(hSession, rawTitle, rawArtist, queries, durationSec, activeGen, myGen, tmp) && accept(tmp)) {
+    if (TryFetchQQMusic(hSession, rawTitle, rawArtist, queries, durationSec, activeGen, myGen, tmp) && accept(tmp)) {
         WinHttpCloseHandle(hSession);
         return tmp;
     }
@@ -874,6 +1106,19 @@ LyricsResult LyricsService::FetchBestLyrics(
             return tmp;
         }
         if (activeGen.load() != myGen) { WinHttpCloseHandle(hSession); return {}; }
+    }
+
+    if (!hasBestSynced) {
+        if (TryFetchSimpMusic(hSession, rawTitle, rawArtist, queries, durationSec, activeGen, myGen, tmp) && accept(tmp)) {
+            WinHttpCloseHandle(hSession);
+            return tmp;
+        }
+        if (activeGen.load() != myGen) { WinHttpCloseHandle(hSession); return {}; }
+    }
+
+    if (hasBestSynced) {
+        WinHttpCloseHandle(hSession);
+        return bestSynced;
     }
 
     if (TryFetchLyrist(hSession, rawTitle, rawArtist, queries, activeGen, myGen, tmp) && accept(tmp)) {
@@ -894,6 +1139,53 @@ LyricsResult LyricsService::FetchBestLyrics(
     return nf;
 }
 
+bool LyricsService::TryFetchBetterLyrics(
+    HINTERNET hSession,
+    const std::string& rawTitle, const std::string& rawArtist, const std::string& rawAlbum,
+    const std::vector<TrackQuery>& queries, double durationSec,
+    const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes) {
+
+    int tried = 0;
+    for (const auto& q : queries) {
+        if (TrimAscii(q.artist).empty()) continue;
+        if (tried++ >= 2) break;
+        if (activeGen.load() != myGen) return false;
+
+        std::string url = "https://lyrics-api.boidu.dev/getLyrics?s=" + UrlEncode(q.title) +
+                          "&a=" + UrlEncode(q.artist);
+        if (durationSec > 5.0) {
+            url += "&d=" + std::to_string(static_cast<int>(std::llround(durationSec)));
+        }
+        if (!TrimAscii(rawAlbum).empty() && tried == 1) {
+            url += "&al=" + UrlEncode(rawAlbum);
+        }
+
+        std::string body;
+        if (!HttpGet(hSession, url, "", body, activeGen, myGen)) continue;
+        JsonValue doc;
+        if (!ParseJson(body, doc) || !doc.IsObject()) continue;
+        std::string ttml = doc.GetString("ttml");
+        if (TrimAscii(ttml).empty()) continue;
+
+        double ttmlDur = 0.0;
+        auto lines = ParseTtml(ttml, ttmlDur);
+        if (!HasMeaningfulLines(lines) || !IsScriptCompatible(rawTitle, rawArtist, lines)) continue;
+
+        double diff = (durationSec > 10.0 && ttmlDur > 10.0) ? std::abs(durationSec - ttmlDur) : 0.0;
+        if (durationSec > 10.0 && ttmlDur > 10.0 && diff > 25.0) continue;
+
+        outRes = {};
+        outRes.source = "BetterLyrics";
+        outRes.sourceUrl = "https://lyrics-api.boidu.dev";
+        outRes.sourceDetail = "Apple Music Synced (BetterLyrics)";
+        outRes.isSynced = true;
+        outRes.durationDiffSec = diff;
+        outRes.lines = std::move(lines);
+        return true;
+    }
+    return false;
+}
+
 bool LyricsService::TryFetchLrcLib(
     HINTERNET hSession,
     const std::string& rawTitle, const std::string& rawArtist, const std::string& rawAlbum,
@@ -909,11 +1201,13 @@ bool LyricsService::TryFetchLrcLib(
         if (!TrimAscii(synced).empty()) {
             auto lines = ParseLrc(synced);
             if (HasMeaningfulLines(lines) && IsScriptCompatible(rawTitle, rawArtist, lines)) {
+                double candDur = item.GetDouble("duration", 0.0);
                 res = {};
                 res.source = "LRCLIB";
                 res.sourceUrl = refUrl;
                 res.sourceDetail = "LRCLIB Synced";
                 res.isSynced = true;
+                res.durationDiffSec = (durationSec > 10.0 && candDur > 10.0) ? std::abs(durationSec - candDur) : 0.0;
                 res.lines = std::move(lines);
                 return true;
             }
@@ -1046,7 +1340,7 @@ bool LyricsService::TryFetchSimpMusic(
     LyricsResult plainBackup;
     bool hasPlain = false;
 
-    for (size_t qi = 0; qi < queries.size() && qi < 3; ++qi) {
+    for (size_t qi = 0; qi < queries.size() && qi < 1; ++qi) {
         if (activeGen.load() != myGen) return false;
         const auto& q = queries[qi];
         std::string sUrl = "https://api-lyrics.simpmusic.org/v1/search?q=" + UrlEncode(q.combined);
@@ -1137,7 +1431,7 @@ bool LyricsService::TryFetchMegalobiz(
         const JsonValue* resEl = doc.Find("results");
         if (!resEl || !resEl->IsArray()) continue;
 
-        struct Cand { int64_t id; std::string url; double score; };
+        struct Cand { int64_t id; std::string url; double dur; double score; };
         std::vector<Cand> cands;
         for (const auto& r : resEl->AsArray()) {
             int64_t id = static_cast<int64_t>(r.GetDouble("id", 0.0));
@@ -1146,7 +1440,7 @@ bool LyricsService::TryFetchMegalobiz(
             double dur = r.GetDouble("duration", 0.0);
             double sc = 0.0;
             if (id > 0 && EvaluateQueryMatch(q, t, a, dur, durationSec, true, sc)) {
-                cands.push_back({ id, r.GetString("url"), sc });
+                cands.push_back({ id, r.GetString("url"), dur, sc });
             }
         }
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
@@ -1175,6 +1469,76 @@ bool LyricsService::TryFetchMegalobiz(
                 outRes.sourceUrl = pageUrl;
                 outRes.sourceDetail = "Megalobiz (" + pageUrl + ")";
                 outRes.isSynced = true;
+                outRes.durationDiffSec = (durationSec > 10.0 && c.dur > 10.0) ? std::abs(durationSec - c.dur) : 0.0;
+                outRes.lines = std::move(lines);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool LyricsService::TryFetchQQMusic(
+    HINTERNET hSession,
+    const std::string& rawTitle, const std::string& rawArtist,
+    const std::vector<TrackQuery>& queries, double durationSec,
+    const std::atomic<uint64_t>& activeGen, uint64_t myGen, LyricsResult& outRes) {
+
+    const std::string kQqHeaders = "Referer: https://y.qq.com/\r\n";
+    for (size_t qi = 0; qi < queries.size() && qi < 2; ++qi) {
+        if (activeGen.load() != myGen) return false;
+        const auto& q = queries[qi];
+        std::string sUrl = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=" +
+                           UrlEncode(q.combined) + "&format=json&n=5";
+        std::string body;
+        if (!HttpGet(hSession, sUrl, kQqHeaders, body, activeGen, myGen)) continue;
+        JsonValue doc;
+        if (!ParseJson(body, doc)) continue;
+        const JsonValue* data = doc.Find("data");
+        const JsonValue* song = data ? data->Find("song") : nullptr;
+        const JsonValue* list = song ? song->Find("list") : nullptr;
+        if (!list || !list->IsArray()) continue;
+
+        struct Cand { std::string mid; double dur; double score; };
+        std::vector<Cand> cands;
+        for (const auto& s : list->AsArray()) {
+            std::string mid = s.GetString("songmid");
+            std::string name = s.GetString("songname");
+            std::string artist;
+            if (const JsonValue* singers = s.Find("singer"); singers && singers->IsArray()) {
+                for (const auto& sg : singers->AsArray()) {
+                    if (!artist.empty()) artist.push_back(' ');
+                    artist += sg.GetString("name");
+                }
+            }
+            double dur = s.GetDouble("interval", 0.0);
+            double sc = 0.0;
+            if (!mid.empty() && EvaluateQueryMatch(q, name, artist, dur, durationSec, true, sc)) {
+                cands.push_back({ mid, dur, sc });
+            }
+        }
+        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+        if (cands.size() > 2) cands.resize(2);
+
+        for (const auto& c : cands) {
+            if (activeGen.load() != myGen) return false;
+            std::string lrcUrl = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" +
+                                 UrlEncode(c.mid) + "&format=json&nobase64=1";
+            std::string lrcBody;
+            if (!HttpGet(hSession, lrcUrl, kQqHeaders, lrcBody, activeGen, myGen)) continue;
+            JsonValue lrcDoc;
+            if (!ParseJson(lrcBody, lrcDoc)) continue;
+            std::string rawLrc = DecodeXmlEntities(lrcDoc.GetString("lyric"));
+            if (TrimAscii(rawLrc).empty()) continue;
+
+            auto lines = ParseLrc(rawLrc);
+            if (HasMeaningfulLines(lines) && IsScriptCompatible(rawTitle, rawArtist, lines)) {
+                outRes = {};
+                outRes.source = "QQMusic";
+                outRes.sourceUrl = "https://y.qq.com/n/ryqq/songDetail/" + c.mid;
+                outRes.sourceDetail = "QQ Music";
+                outRes.isSynced = true;
+                outRes.durationDiffSec = (durationSec > 10.0 && c.dur > 10.0) ? std::abs(durationSec - c.dur) : 0.0;
                 outRes.lines = std::move(lines);
                 return true;
             }
@@ -1205,7 +1569,7 @@ bool LyricsService::TryFetchKuGou(
         const JsonValue* candsEl = doc.Find("candidates");
         if (!candsEl || !candsEl->IsArray()) continue;
 
-        struct Cand { std::string id; std::string key; double score; };
+        struct Cand { std::string id; std::string key; double dur; double score; };
         std::vector<Cand> cands;
         for (const auto& c : candsEl->AsArray()) {
             std::string id = c.GetString("id");
@@ -1214,7 +1578,7 @@ bool LyricsService::TryFetchKuGou(
             double sc = 0.0;
             if (!id.empty() && !key.empty() &&
                 EvaluateQueryMatch(q, c.GetString("song"), c.GetString("singer"), dur, durationSec, true, sc)) {
-                cands.push_back({ id, key, sc });
+                cands.push_back({ id, key, dur, sc });
             }
         }
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
@@ -1239,6 +1603,7 @@ bool LyricsService::TryFetchKuGou(
                 outRes.sourceUrl = "https://www.kugou.com";
                 outRes.sourceDetail = "KuGou Music";
                 outRes.isSynced = true;
+                outRes.durationDiffSec = (durationSec > 10.0 && c.dur > 10.0) ? std::abs(durationSec - c.dur) : 0.0;
                 outRes.lines = std::move(lines);
                 return true;
             }
@@ -1268,7 +1633,7 @@ bool LyricsService::TryFetchNetEase(
         const JsonValue* songsEl = resEl ? resEl->Find("songs") : nullptr;
         if (!songsEl || !songsEl->IsArray()) continue;
 
-        struct Cand { int64_t id; double score; };
+        struct Cand { int64_t id; double dur; double score; };
         std::vector<Cand> cands;
         for (const auto& s : songsEl->AsArray()) {
             int64_t id = static_cast<int64_t>(s.GetDouble("id", 0.0));
@@ -1283,7 +1648,7 @@ bool LyricsService::TryFetchNetEase(
             double dur = s.GetDouble("duration", 0.0) / 1000.0;
             double sc = 0.0;
             if (id > 0 && EvaluateQueryMatch(q, name, artist, dur, durationSec, true, sc)) {
-                cands.push_back({ id, sc });
+                cands.push_back({ id, dur, sc });
             }
         }
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
@@ -1308,6 +1673,7 @@ bool LyricsService::TryFetchNetEase(
                 outRes.sourceUrl = "https://music.163.com/#/song?id=" + std::to_string(c.id);
                 outRes.sourceDetail = "NetEase Cloud Music";
                 outRes.isSynced = true;
+                outRes.durationDiffSec = (durationSec > 10.0 && c.dur > 10.0) ? std::abs(durationSec - c.dur) : 0.0;
                 outRes.lines = std::move(lines);
                 return true;
             }

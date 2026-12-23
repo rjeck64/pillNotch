@@ -22,6 +22,8 @@ struct NotificationItem {
     std::string title;
     std::string body;
     std::string timeText;
+    std::string imagePath;
+    bool imageHintCropCircle = false;
     int64_t timestampFileTime = 0;
     bool isRead = false;
     bool fromDbFallback = false;
@@ -45,6 +47,7 @@ public:
 
     void Dismiss(const std::string& id);
     void ClearAll();
+    void MarkRead(const std::string& id);
     void MarkAllRead();
 
     void TriggerTestNotification();

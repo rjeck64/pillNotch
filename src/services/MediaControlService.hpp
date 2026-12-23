@@ -19,6 +19,7 @@ struct NotchMediaState {
     std::string albumTitle;
     std::string sourceAppId;
     bool isPlaying = false;
+    double playbackRate = 1.0;
     double positionSec = 0.0;
     double durationSec = 0.0;
     int64_t positionUpdatedQpc = 0;

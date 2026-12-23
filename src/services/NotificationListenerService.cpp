@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <deque>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 extern "C" {
@@ -42,25 +43,61 @@ constexpr int kSqliteRow = 100;
 constexpr size_t kMaxDismissedHistory = 150;
 constexpr size_t kMaxKnownIds = 256;
 
-std::string DecodeXmlEntities(std::string s) {
-    auto replaceAll = [&](const char* from, const char* to) {
-        size_t pos = 0;
-        size_t flen = std::strlen(from);
-        size_t tlen = std::strlen(to);
-        while ((pos = s.find(from, pos)) != std::string::npos) {
-            s.replace(pos, flen, to);
-            pos += tlen;
+void AppendUtf8Codepoint(std::string& out, uint32_t cp) {
+    if (cp == 0 || cp > 0x10FFFF) return;
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+std::string DecodeXmlEntities(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '&') {
+            size_t semi = s.find(';', i + 1);
+            if (semi != std::string_view::npos && (semi - i) <= 12) {
+                std::string_view ent = s.substr(i + 1, semi - i - 1);
+                if (ent == "amp") { out.push_back('&'); i = semi; continue; }
+                if (ent == "lt") { out.push_back('<'); i = semi; continue; }
+                if (ent == "gt") { out.push_back('>'); i = semi; continue; }
+                if (ent == "quot") { out.push_back('"'); i = semi; continue; }
+                if (ent == "apos") { out.push_back('\''); i = semi; continue; }
+                if (ent == "nbsp") { out.push_back(' '); i = semi; continue; }
+                if (!ent.empty() && ent[0] == '#') {
+                    try {
+                        uint32_t cp = 0;
+                        if (ent.size() > 2 && (ent[1] == 'x' || ent[1] == 'X')) {
+                            cp = static_cast<uint32_t>(std::stoul(std::string(ent.substr(2)), nullptr, 16));
+                        } else if (ent.size() > 1) {
+                            cp = static_cast<uint32_t>(std::stoul(std::string(ent.substr(1)), nullptr, 10));
+                        }
+                        if (cp == 10) { out.push_back(' '); i = semi; continue; }
+                        if (cp == 13) { i = semi; continue; }
+                        if (cp > 0) {
+                            AppendUtf8Codepoint(out, cp);
+                            i = semi;
+                            continue;
+                        }
+                    } catch (...) {}
+                }
+            }
         }
-    };
-    replaceAll("&amp;", "&");
-    replaceAll("&lt;", "<");
-    replaceAll("&gt;", ">");
-    replaceAll("&quot;", "\"");
-    replaceAll("&apos;", "'");
-    replaceAll("&#39;", "'");
-    replaceAll("&#10;", " ");
-    replaceAll("&#13;", "");
-    return TrimAscii(s);
+        out.push_back(s[i]);
+    }
+    return TrimAscii(out);
 }
 
 void ExtractToastTextsFromXml(const std::string& xml, std::string& outTitle, std::string& outBody) {
@@ -69,7 +106,13 @@ void ExtractToastTextsFromXml(const std::string& xml, std::string& outTitle, std
     while (pos < xml.size()) {
         size_t openStart = xml.find("<text", pos);
         if (openStart == std::string::npos) break;
-        size_t openEnd = xml.find('>', openStart);
+        if (openStart + 5 >= xml.size()) break;
+        char afterTag = xml[openStart + 5];
+        if (afterTag != ' ' && afterTag != '\t' && afterTag != '\r' && afterTag != '\n' && afterTag != '>' && afterTag != '/') {
+            pos = openStart + 5;
+            continue;
+        }
+        size_t openEnd = xml.find('>', openStart + 5);
         if (openEnd == std::string::npos) break;
         if (xml[openEnd - 1] == '/') {
             pos = openEnd + 1;
@@ -77,9 +120,15 @@ void ExtractToastTextsFromXml(const std::string& xml, std::string& outTitle, std
         }
         size_t closeStart = xml.find("</text>", openEnd + 1);
         if (closeStart == std::string::npos) break;
-        std::string inner = DecodeXmlEntities(xml.substr(openEnd + 1, closeStart - openEnd - 1));
-        if (!inner.empty()) {
-            texts.push_back(std::move(inner));
+
+        std::string openTagLow = ToLowerAscii(std::string_view(xml.data() + openStart, openEnd - openStart));
+        bool isAttribution = openTagLow.find("placement=\"attribution\"") != std::string::npos ||
+                             openTagLow.find("placement='attribution'") != std::string::npos;
+        if (!isAttribution) {
+            std::string inner = DecodeXmlEntities(std::string_view(xml.data() + openEnd + 1, closeStart - openEnd - 1));
+            if (!inner.empty()) {
+                texts.push_back(std::move(inner));
+            }
         }
         pos = closeStart + 7;
     }
@@ -95,12 +144,269 @@ void ExtractToastTextsFromXml(const std::string& xml, std::string& outTitle, std
     }
 }
 
+std::string UrlDecodeBasic(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    auto hexVal = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size()) {
+            int hi = hexVal(s[i + 1]);
+            int lo = hexVal(s[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+std::string ExtractXmlAttrSimple(std::string_view tag, std::string_view attrName) {
+    std::string lowTag = ToLowerAscii(tag);
+    std::string lowAttr = ToLowerAscii(attrName);
+    size_t pos = 0;
+    while (pos < lowTag.size()) {
+        size_t hit = lowTag.find(lowAttr, pos);
+        if (hit == std::string::npos) return "";
+        pos = hit + lowAttr.size();
+        if (hit > 0) {
+            unsigned char prev = static_cast<unsigned char>(lowTag[hit - 1]);
+            if (std::isalnum(prev) || prev == '_' || prev == '-' || prev == ':') continue;
+        }
+        size_t eq = pos;
+        while (eq < tag.size() && (tag[eq] == ' ' || tag[eq] == '\t')) ++eq;
+        if (eq >= tag.size() || tag[eq] != '=') continue;
+        size_t q = eq + 1;
+        while (q < tag.size() && (tag[q] == ' ' || tag[q] == '\t')) ++q;
+        if (q >= tag.size() || (tag[q] != '"' && tag[q] != '\'')) continue;
+        char quote = tag[q];
+        size_t end = tag.find(quote, q + 1);
+        if (end == std::string_view::npos) return "";
+        return DecodeXmlEntities(tag.substr(q + 1, end - q - 1));
+    }
+    return "";
+}
+
+std::string GetLocalAppDataUtf8() {
+    static std::string cached = []() {
+        std::string res;
+        wchar_t* localApp = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localApp)) && localApp) {
+            res = WideToUtf8(localApp);
+            CoTaskMemFree(localApp);
+        }
+        return res;
+    }();
+    return cached;
+}
+
+std::string ExtractPackageFamilyName(const std::string& appId) {
+    if (appId.empty()) return "";
+    size_t bang = appId.find('!');
+    std::string pfn = (bang != std::string::npos) ? appId.substr(0, bang) : appId;
+    pfn = TrimAscii(pfn);
+    // MSIX PackageFamilyName contains an underscore followed by 13-char publisher id and no path separators
+    if (pfn.find('_') == std::string::npos || pfn.find('\\') != std::string::npos || pfn.find('/') != std::string::npos) {
+        return "";
+    }
+    return pfn;
+}
+
+bool IsExistingRegularFile(const std::string& pathUtf8) {
+    if (pathUtf8.size() < 4 || pathUtf8[1] != ':') return false;
+    std::wstring wp = Utf8ToWide(pathUtf8);
+    DWORD attr = GetFileAttributesW(wp.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::string NormalizeToastImagePath(const std::string& rawSrc, const std::string& appId, const std::string& baseUri) {
+    std::string s = TrimAscii(rawSrc);
+    if (s.empty()) return "";
+
+    std::string low = ToLowerAscii(s);
+    if (!baseUri.empty() && low.find("://") == std::string::npos && !(s.size() >= 2 && s[1] == ':')) {
+        std::string b = TrimAscii(baseUri);
+        if (!b.empty() && b.back() != '/' && b.back() != '\\' && s.front() != '/' && s.front() != '\\') {
+            b.push_back('/');
+        }
+        s = b + s;
+        low = ToLowerAscii(s);
+    }
+
+    // Strip query/fragment if any
+    size_t qPos = s.find_first_of("?#");
+    if (qPos != std::string::npos) {
+        s.resize(qPos);
+        low = ToLowerAscii(s);
+    }
+
+    if (low.rfind("http://", 0) == 0 || low.rfind("https://", 0) == 0 ||
+        low.rfind("ms-appx:", 0) == 0 || low.rfind("ms-resource:", 0) == 0) {
+        return "";
+    }
+
+    // Resolve ms-appdata:///local|temp|roaming|localcache/... for Store/MSIX apps (WhatsApp, Instagram, etc.)
+    if (low.rfind("ms-appdata:", 0) == 0) {
+        std::string pfn = ExtractPackageFamilyName(appId);
+        std::string localApp = GetLocalAppDataUtf8();
+        if (pfn.empty() || localApp.empty()) return "";
+
+        size_t restPos = 11; // after "ms-appdata:"
+        while (restPos < s.size() && (s[restPos] == '/' || s[restPos] == '\\')) ++restPos;
+        std::string rest = s.substr(restPos);
+        std::string restLow = ToLowerAscii(rest);
+
+        std::string subDir;
+        std::string relPath;
+        auto matchBucket = [&](const char* bucket, const char* folder) -> bool {
+            size_t blen = std::strlen(bucket);
+            if (restLow.rfind(bucket, 0) == 0 && (rest.size() == blen || rest[blen] == '/' || rest[blen] == '\\')) {
+                subDir = folder;
+                relPath = (rest.size() > blen) ? rest.substr(blen + 1) : "";
+                return true;
+            }
+            return false;
+        };
+        if (!matchBucket("local", "LocalState") &&
+            !matchBucket("temp", "TempState") &&
+            !matchBucket("roaming", "RoamingState") &&
+            !matchBucket("localcache", "LocalCache")) {
+            return "";
+        }
+
+        relPath = UrlDecodeBasic(relPath);
+        for (char& c : relPath) {
+            if (c == '/') c = '\\';
+        }
+        while (!relPath.empty() && relPath.front() == '\\') relPath.erase(relPath.begin());
+        if (relPath.empty()) return "";
+
+        std::string candidate = localApp + "\\Packages\\" + pfn + "\\" + subDir + "\\" + relPath;
+        return IsExistingRegularFile(candidate) ? candidate : "";
+    }
+
+    if (low.rfind("file:///", 0) == 0) {
+        s = UrlDecodeBasic(std::string_view(s).substr(8));
+    } else if (low.rfind("file://", 0) == 0) {
+        s = UrlDecodeBasic(std::string_view(s).substr(7));
+    } else if (s.size() >= 2 && s[1] != ':') {
+        // Relative path fallback inside MSIX LocalState
+        std::string pfn = ExtractPackageFamilyName(appId);
+        std::string localApp = GetLocalAppDataUtf8();
+        if (!pfn.empty() && !localApp.empty()) {
+            std::string rel = UrlDecodeBasic(s);
+            for (char& c : rel) {
+                if (c == '/') c = '\\';
+            }
+            while (!rel.empty() && rel.front() == '\\') rel.erase(rel.begin());
+            std::string cand = localApp + "\\Packages\\" + pfn + "\\LocalState\\" + rel;
+            if (IsExistingRegularFile(cand)) return cand;
+            std::string candTemp = localApp + "\\Packages\\" + pfn + "\\TempState\\" + rel;
+            if (IsExistingRegularFile(candTemp)) return candTemp;
+        }
+        return "";
+    }
+
+    while (!s.empty() && (s.front() == '/' || s.front() == '\\') && s.size() >= 3 && s[2] == ':') {
+        s.erase(s.begin());
+    }
+    for (char& c : s) {
+        if (c == '/') c = '\\';
+    }
+    return IsExistingRegularFile(s) ? s : "";
+}
+
+void ExtractToastImageFromXml(const std::string& xml, const std::string& appId, std::string& outImagePath, bool& outCircle) {
+    outImagePath.clear();
+    outCircle = false;
+
+    std::string baseUri;
+    auto findBaseUri = [&](const char* tagName) {
+        size_t p = xml.find(tagName);
+        if (p != std::string::npos) {
+            size_t e = xml.find('>', p);
+            if (e != std::string::npos) {
+                std::string bu = ExtractXmlAttrSimple(std::string_view(xml.data() + p, e - p), "baseUri");
+                if (!bu.empty()) baseUri = bu;
+            }
+        }
+    };
+    findBaseUri("<visual");
+    findBaseUri("<binding");
+
+    std::string fallbackPath;
+    bool fallbackCircle = false;
+
+    size_t pos = 0;
+    while (pos < xml.size()) {
+        size_t openStart = xml.find("<image", pos);
+        if (openStart == std::string::npos) break;
+        if (openStart + 6 >= xml.size()) break;
+        char afterTag = xml[openStart + 6];
+        if (afterTag != ' ' && afterTag != '\t' && afterTag != '\r' && afterTag != '\n' && afterTag != '>' && afterTag != '/') {
+            pos = openStart + 6;
+            continue;
+        }
+        size_t openEnd = xml.find('>', openStart + 6);
+        if (openEnd == std::string::npos) break;
+
+        std::string_view tag(xml.data() + openStart, openEnd - openStart);
+        std::string src = ExtractXmlAttrSimple(tag, "src");
+        std::string localPath = NormalizeToastImagePath(src, appId, baseUri);
+        if (!localPath.empty()) {
+            std::string placement = ToLowerAscii(ExtractXmlAttrSimple(tag, "placement"));
+            std::string crop = ToLowerAscii(ExtractXmlAttrSimple(tag, "hint-crop"));
+            bool isCircle = (crop == "circle");
+            if (placement == "applogooverride") {
+                outImagePath = std::move(localPath);
+                outCircle = isCircle;
+                return;
+            }
+            if (fallbackPath.empty()) {
+                fallbackPath = std::move(localPath);
+                fallbackCircle = isCircle;
+            }
+        }
+        pos = openEnd + 1;
+    }
+
+    if (!fallbackPath.empty()) {
+        outImagePath = std::move(fallbackPath);
+        outCircle = fallbackCircle;
+    }
+}
+
+void ConfigureSqliteLowMemory(sqlite3* db) {
+    if (!db) return;
+    sqlite3_stmt* pragmaStmt = nullptr;
+    if (sqlite3_prepare_v2(db, "PRAGMA cache_size = -64;", -1, &pragmaStmt, nullptr) == kSqliteOk && pragmaStmt) {
+        sqlite3_step(pragmaStmt);
+        sqlite3_finalize(pragmaStmt);
+    }
+}
+
+std::string BuildNotifContentSignature(const NotificationItem& item) {
+    return std::to_string(item.timestampFileTime) + "|" + item.title + "|" + item.body;
+}
+
 std::string MapFriendlyAppName(const std::string& rawId) {
     std::string low = ToLowerAscii(rawId);
     if (low.find("whatsapp") != std::string::npos) return "WhatsApp";
     if (low.find("discord") != std::string::npos) return "Discord";
     if (low.find("spotify") != std::string::npos) return "Spotify";
     if (low.find("telegram") != std::string::npos) return "Telegram";
+    if (low.find("instagram") != std::string::npos) return "Instagram";
+    if (low.find("messenger") != std::string::npos) return "Messenger";
+    if (low.find("steam") != std::string::npos) return "Steam";
+    if (low.find("youtube") != std::string::npos) return "YouTube";
+    if (low.find("snippingtool") != std::string::npos || low.find("screensketch") != std::string::npos) return "Snipping Tool";
     if (low.find("msedge") != std::string::npos || low.find("microsoftedge") != std::string::npos) return "Microsoft Edge";
     if (low.find("chrome") != std::string::npos) return "Google Chrome";
     if (low.find("firefox") != std::string::npos) return "Firefox";
@@ -188,7 +494,7 @@ struct NotificationListenerService::Impl {
 
     mutable std::mutex mutex;
     std::vector<NotificationItem> items;
-    std::unordered_set<std::string> knownIds;
+    std::unordered_map<std::string, std::string> knownSignatures;
     std::unordered_set<std::string> dismissedIds;
     std::deque<std::string> dismissedOrder;
     bool initialSeedDone = false;
@@ -203,7 +509,9 @@ struct NotificationListenerService::Impl {
 
     std::wstring wpnDir;
     std::wstring wpnDbPath;
-    int64_t lastDbWriteTicks = 0;
+    int64_t lastDbMaxId = -1;
+    int64_t lastDbMaxArrival = -1;
+    int64_t lastDbCount = -1;
 
     HANDLE stopEvent = nullptr;
     HANDLE wakeEvent = nullptr;
@@ -329,7 +637,13 @@ struct NotificationListenerService::Impl {
             winrtAllowed.store(false);
         }
 
-        RefreshFromDatabase(false);
+        int64_t maxId = 0, maxArrival = 0, count = 0;
+        bool probed = ProbeDatabaseWatermark(maxId, maxArrival, count);
+        if (RefreshFromDatabase(false) && probed) {
+            lastDbMaxId = maxId;
+            lastDbMaxArrival = maxArrival;
+            lastDbCount = count;
+        }
     }
 
     void WorkerProc() {
@@ -363,12 +677,16 @@ struct NotificationListenerService::Impl {
             DWORD waitRes = WAIT_TIMEOUT;
             if (!winrtAllowed.load() && dirChange != INVALID_HANDLE_VALUE) {
                 HANDLE handles[3] = { stopEvent, wakeEvent, dirChange };
-                waitRes = WaitForMultipleObjects(3, handles, FALSE, 5000);
+                waitRes = WaitForMultipleObjects(3, handles, FALSE, 1200);
                 if (waitRes == WAIT_OBJECT_0) break;
                 if (waitRes == WAIT_OBJECT_0 + 2) {
                     FindNextChangeNotification(dirChange);
-                    Sleep(180);
+                    Sleep(140);
                 }
+            } else if (!winrtAllowed.load()) {
+                HANDLE handles[2] = { stopEvent, wakeEvent };
+                waitRes = WaitForMultipleObjects(2, handles, FALSE, 1200);
+                if (waitRes == WAIT_OBJECT_0) break;
             } else {
                 // WinRT push events notify on arrival; 15s lightweight sync handles external dismissals
                 HANDLE handles[2] = { stopEvent, wakeEvent };
@@ -381,13 +699,19 @@ struct NotificationListenerService::Impl {
             if (winrtAllowed.load()) {
                 RefreshFromWinRt(false);
             } else {
-                WIN32_FILE_ATTRIBUTE_DATA fad{};
-                if (!wpnDbPath.empty() && GetFileAttributesExW(wpnDbPath.c_str(), GetFileExInfoStandard, &fad)) {
-                    int64_t ticks = (static_cast<int64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) |
-                                    fad.ftLastWriteTime.dwLowDateTime;
-                    if (ticks != lastDbWriteTicks) {
-                        lastDbWriteTicks = ticks;
-                        RefreshFromDatabase(initialSeedDone && waitRes != (WAIT_OBJECT_0 + 1));
+                int64_t maxId = 0, maxArrival = 0, count = 0;
+                if (ProbeDatabaseWatermark(maxId, maxArrival, count)) {
+                    bool changed = !initialSeedDone ||
+                                   maxId != lastDbMaxId ||
+                                   maxArrival != lastDbMaxArrival ||
+                                   count != lastDbCount;
+                    if (changed) {
+                        bool allowPopup = initialSeedDone && waitRes != (WAIT_OBJECT_0 + 1);
+                        if (RefreshFromDatabase(allowPopup)) {
+                            lastDbMaxId = maxId;
+                            lastDbMaxArrival = maxArrival;
+                            lastDbCount = count;
+                        }
                     }
                 }
             }
@@ -417,18 +741,27 @@ struct NotificationListenerService::Impl {
 
             for (auto& s : scanned) {
                 if (dismissedIds.contains(s.id) || ShouldIgnoreItem(s)) continue;
-                if (prevReadIds.contains(s.id)) s.isRead = true;
-                bool inserted = knownIds.insert(s.id).second;
-                if (initialSeedDone && allowPopup && inserted && !hasNewPopup) {
+                std::string sig = BuildNotifContentSignature(s);
+                auto itKnown = knownSignatures.find(s.id);
+                bool isNewOrUpdated = (itKnown == knownSignatures.end()) || (itKnown->second != sig);
+                if (isNewOrUpdated) {
+                    knownSignatures[s.id] = sig;
+                    s.isRead = false;
+                } else if (prevReadIds.contains(s.id)) {
+                    s.isRead = true;
+                }
+                if (initialSeedDone && allowPopup && isNewOrUpdated && !hasNewPopup) {
                     firstNew = s;
                     hasNewPopup = true;
                 }
                 next.push_back(std::move(s));
             }
 
-            if (knownIds.size() > kMaxKnownIds) {
-                knownIds.clear();
-                for (const auto& n : next) knownIds.insert(n.id);
+            if (knownSignatures.size() > kMaxKnownIds) {
+                knownSignatures.clear();
+                for (const auto& n : next) {
+                    knownSignatures[n.id] = BuildNotifContentSignature(n);
+                }
             }
 
             if (next.size() != items.size()) {
@@ -522,17 +855,60 @@ struct NotificationListenerService::Impl {
         ApplyScannedList(std::move(scanned), allowPopup);
     }
 
-    void RefreshFromDatabase(bool allowPopup) {
-        if (wpnDbPath.empty()) return;
+    bool ProbeDatabaseWatermark(int64_t& outMaxId, int64_t& outMaxArrival, int64_t& outCount) {
+        outMaxId = 0;
+        outMaxArrival = 0;
+        outCount = 0;
+        if (wpnDbPath.empty()) return false;
         std::string utf8Path = WideToUtf8(wpnDbPath);
-        if (utf8Path.empty()) return;
+        if (utf8Path.empty()) return false;
 
         sqlite3* db = nullptr;
         if (sqlite3_open_v2(utf8Path.c_str(), &db, kSqliteOpenReadOnly, nullptr) != kSqliteOk || !db) {
             if (db) sqlite3_close_v2(db);
-            return;
+            return false;
+        }
+        sqlite3_busy_timeout(db, 200);
+        ConfigureSqliteLowMemory(db);
+
+        FILETIME nowFt{};
+        GetSystemTimeAsFileTime(&nowFt);
+        int64_t nowTicks = (static_cast<int64_t>(nowFt.dwHighDateTime) << 32) | nowFt.dwLowDateTime;
+
+        std::string query =
+            "SELECT COALESCE(MAX([Id]), 0), COALESCE(MAX([ArrivalTime]), 0), COUNT(*) "
+            "FROM Notification "
+            "WHERE LOWER([Type]) = 'toast' AND (COALESCE([ExpiryTime], 0) = 0 OR [ExpiryTime] > " +
+            std::to_string(nowTicks) + ")";
+
+        bool ok = false;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, nullptr) == kSqliteOk && stmt) {
+            if (sqlite3_step(stmt) == kSqliteRow) {
+                outMaxId = sqlite3_column_int64(stmt, 0);
+                outMaxArrival = sqlite3_column_int64(stmt, 1);
+                outCount = sqlite3_column_int64(stmt, 2);
+                ok = true;
+            }
+            sqlite3_finalize(stmt);
+        }
+
+        sqlite3_close_v2(db);
+        return ok;
+    }
+
+    bool RefreshFromDatabase(bool allowPopup) {
+        if (wpnDbPath.empty()) return false;
+        std::string utf8Path = WideToUtf8(wpnDbPath);
+        if (utf8Path.empty()) return false;
+
+        sqlite3* db = nullptr;
+        if (sqlite3_open_v2(utf8Path.c_str(), &db, kSqliteOpenReadOnly, nullptr) != kSqliteOk || !db) {
+            if (db) sqlite3_close_v2(db);
+            return false;
         }
         sqlite3_busy_timeout(db, 350);
+        ConfigureSqliteLowMemory(db);
 
         FILETIME nowFt{};
         GetSystemTimeAsFileTime(&nowFt);
@@ -542,12 +918,13 @@ struct NotificationListenerService::Impl {
             "SELECT n.[Id], n.[ArrivalTime], COALESCE(h.[PrimaryId], ''), COALESCE(CAST(n.[Payload] AS TEXT), '') "
             "FROM Notification n "
             "LEFT JOIN NotificationHandler h ON n.[HandlerId] = h.[RecordId] "
-            "WHERE n.[Type] = 'toast' AND (n.[ExpiryTime] = 0 OR n.[ExpiryTime] > " +
+            "WHERE LOWER(n.[Type]) = 'toast' AND (COALESCE(n.[ExpiryTime], 0) = 0 OR n.[ExpiryTime] > " +
             std::to_string(nowTicks) +
             ") ORDER BY n.[ArrivalTime] DESC LIMIT 40";
 
         sqlite3_stmt* stmt = nullptr;
         std::vector<NotificationItem> scanned;
+        bool queryOk = false;
         if (sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, nullptr) == kSqliteOk && stmt) {
             while (sqlite3_step(stmt) == kSqliteRow) {
                 NotificationItem item;
@@ -569,15 +946,20 @@ struct NotificationListenerService::Impl {
                 if (xmlRaw && xmlLen > 0) {
                     std::string xml(reinterpret_cast<const char*>(xmlRaw), static_cast<size_t>(xmlLen));
                     ExtractToastTextsFromXml(xml, item.title, item.body);
+                    ExtractToastImageFromXml(xml, item.appId, item.imagePath, item.imageHintCropCircle);
                 }
 
                 scanned.push_back(std::move(item));
             }
             sqlite3_finalize(stmt);
+            queryOk = true;
         }
 
         sqlite3_close_v2(db);
-        ApplyScannedList(std::move(scanned), allowPopup);
+        if (queryOk) {
+            ApplyScannedList(std::move(scanned), allowPopup);
+        }
+        return queryOk;
     }
 };
 
@@ -609,7 +991,9 @@ void NotificationListenerService::SetEnabled(bool enabled) {
             std::lock_guard lk(_impl->mutex);
             _impl->items.clear();
             _impl->items.shrink_to_fit();
-            _impl->lastDbWriteTicks = 0;
+            _impl->lastDbMaxId = -1;
+            _impl->lastDbMaxArrival = -1;
+            _impl->lastDbCount = -1;
         }
         if (_impl->notifyHwnd && _impl->msgListChanged) {
             PostMessageW(_impl->notifyHwnd, _impl->msgListChanged, 0, 0);
@@ -685,6 +1069,24 @@ void NotificationListenerService::ClearAll() {
         }
     }
     if (_impl->notifyHwnd && _impl->msgListChanged) {
+        PostMessageW(_impl->notifyHwnd, _impl->msgListChanged, 0, 0);
+    }
+}
+
+void NotificationListenerService::MarkRead(const std::string& id) {
+    if (!_impl || id.empty()) return;
+    bool changed = false;
+    {
+        std::lock_guard lk(_impl->mutex);
+        for (auto& it : _impl->items) {
+            if (it.id == id && !it.isRead) {
+                it.isRead = true;
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed && _impl->notifyHwnd && _impl->msgListChanged) {
         PostMessageW(_impl->notifyHwnd, _impl->msgListChanged, 0, 0);
     }
 }

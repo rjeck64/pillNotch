@@ -56,10 +56,17 @@ std::string BuildTrackSig(std::string_view title, std::string_view artist) {
     return LowerTrim(title) + "|" + LowerTrim(artist);
 }
 
-bool DecodeWicThumbnail(const winrt_streams::IRandomAccessStreamReference& ref, int& outW, int& outH, std::vector<uint8_t>& outBgra) {
-    outW = 0;
-    outH = 0;
-    outBgra.clear();
+uint64_t HashBytesFnv1a64(const std::vector<uint8_t>& data) {
+    uint64_t h = 14695981039346656037ULL;
+    for (uint8_t b : data) {
+        h ^= static_cast<uint64_t>(b);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+bool ReadThumbnailBytes(const winrt_streams::IRandomAccessStreamReference& ref, std::vector<uint8_t>& outEncoded) {
+    outEncoded.clear();
     if (!ref) return false;
 
     try {
@@ -71,11 +78,24 @@ bool DecodeWicThumbnail(const winrt_streams::IRandomAccessStreamReference& ref, 
         uint32_t loaded = reader.LoadAsync(static_cast<uint32_t>(sz)).get();
         if (loaded == 0) return false;
 
-        std::vector<uint8_t> encoded(loaded);
-        reader.ReadBytes(encoded);
+        outEncoded.resize(loaded);
+        reader.ReadBytes(outEncoded);
         reader.Close();
         stream.Close();
+        return true;
+    } catch (...) {
+        outEncoded.clear();
+        return false;
+    }
+}
 
+bool DecodeWicFromBytes(const std::vector<uint8_t>& encoded, int& outW, int& outH, std::vector<uint8_t>& outBgra) {
+    outW = 0;
+    outH = 0;
+    outBgra.clear();
+    if (encoded.empty()) return false;
+
+    try {
         winrt::com_ptr<IWICImagingFactory> wic;
         if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put()))) || !wic) {
             return false;
@@ -83,7 +103,7 @@ bool DecodeWicThumbnail(const winrt_streams::IRandomAccessStreamReference& ref, 
 
         winrt::com_ptr<IWICStream> wicStream;
         if (FAILED(wic->CreateStream(wicStream.put()))) return false;
-        if (FAILED(wicStream->InitializeFromMemory(encoded.data(), static_cast<DWORD>(encoded.size())))) return false;
+        if (FAILED(wicStream->InitializeFromMemory(const_cast<BYTE*>(encoded.data()), static_cast<DWORD>(encoded.size())))) return false;
 
         winrt::com_ptr<IWICBitmapDecoder> decoder;
         if (FAILED(wic->CreateDecoderFromStream(wicStream.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put()))) return false;
@@ -140,7 +160,8 @@ double NotchMediaState::GetEstimatedPositionSec() const {
     if (isPlaying && positionUpdatedQpc > 0) {
         double elapsed = (QpcNow() - positionUpdatedQpc) / static_cast<double>(QpcFreq());
         if (elapsed > 0.0 && elapsed < 14400.0) {
-            pos += elapsed;
+            double rate = (playbackRate >= 0.25 && playbackRate <= 4.0) ? playbackRate : 1.0;
+            pos += elapsed * rate;
         }
     }
     if (pos < 0.0) pos = 0.0;
@@ -164,10 +185,14 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
 
     std::atomic<bool> disposed{false};
     std::atomic<int64_t> refreshGen{0};
+    std::atomic<bool> pendingArtFetch{false};
     std::thread initThread;
 
     NotchMediaState currentState;
     uint64_t artVersionCounter = 0;
+    uint64_t lastArtHash = 0;
+    size_t lastArtSize = 0;
+    int64_t lastPausedTimelineTicks = 0;
 
     // Seek resilience anchor
     bool hasSeekAnchor = false;
@@ -214,6 +239,7 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
         const std::string& title,
         const std::string& artist,
         bool isPlaying,
+        double playbackRate,
         double rawPos,
         double rawDur,
         double duration,
@@ -233,10 +259,11 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
             return rawPos;
         }
 
+        double rate = (playbackRate >= 0.25 && playbackRate <= 4.0) ? playbackRate : 1.0;
         double anchorEst = seekTargetSec;
         if (isPlaying && seekAnchorSetQpc > 0) {
             double e = sinceSeekSec;
-            if (e > 0.0 && e < 14400.0) anchorEst += e;
+            if (e > 0.0 && e < 14400.0) anchorEst += e * rate;
         }
         if (duration > 0.0 && anchorEst > duration) anchorEst = duration;
 
@@ -251,21 +278,81 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
         return anchorEst;
     }
 
+    static double ExtractPlaybackRate(const winrt_wmc::GlobalSystemMediaTransportControlsSessionPlaybackInfo& playback) {
+        if (!playback) return 1.0;
+        try {
+            if (auto pr = playback.PlaybackRate()) {
+                double v = pr.Value();
+                if (v >= 0.25 && v <= 4.0) return v;
+            }
+        } catch (...) {}
+        return 1.0;
+    }
+
+    double CompensateTimelinePositionLocked(
+        double basePos,
+        double rawDur,
+        int64_t lastUpdTicks,
+        double ageSec,
+        bool isPlaying,
+        double rate,
+        bool hadSession,
+        bool prevPlaying) {
+        if (!isPlaying) {
+            if (lastUpdTicks > 0) lastPausedTimelineTicks = lastUpdTicks;
+            return basePos;
+        }
+        bool canExtrapolate = (lastUpdTicks > 0) &&
+                              (!hadSession || prevPlaying || lastUpdTicks > lastPausedTimelineTicks);
+        if (canExtrapolate && ageSec > 0.0 && ageSec < 14400.0) {
+            double compensated = basePos + ageSec * rate;
+            if (rawDur > 0.0 && compensated > rawDur) compensated = rawDur;
+            return compensated;
+        }
+        return basePos;
+    }
+
     void OnTimelineChanged(const winrt_wmc::GlobalSystemMediaTransportControlsSession& sender) {
         if (disposed || !sender) return;
         try {
             auto tl = sender.GetTimelineProperties();
             if (!tl) return;
-            double rawPos = std::max(0.0, tl.Position().count() / 10000000.0);
+            double basePos = std::max(0.0, tl.Position().count() / 10000000.0);
             double rawDur = std::max(0.0, tl.EndTime().count() / 10000000.0);
+            auto lastUpd = tl.LastUpdatedTime();
+            int64_t lastUpdTicks = lastUpd.time_since_epoch().count();
+            double ageSec = (lastUpdTicks > 0)
+                ? std::chrono::duration<double>(winrt::clock::now() - lastUpd).count()
+                : 0.0;
+
+            bool hasPlaybackInfo = false;
+            bool pbPlaying = false;
+            double pbRate = 1.0;
+            try {
+                if (auto pb = sender.GetPlaybackInfo()) {
+                    hasPlaybackInfo = true;
+                    pbPlaying = pb.PlaybackStatus() == winrt_wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                    pbRate = ExtractPlaybackRate(pb);
+                }
+            } catch (...) {}
 
             {
                 std::lock_guard<std::mutex> lk(stateMutex);
                 if (!currentState.hasSession) return;
+                bool prevPlaying = currentState.isPlaying;
+                if (hasPlaybackInfo) {
+                    currentState.isPlaying = pbPlaying;
+                    currentState.playbackRate = pbRate;
+                }
+                double rate = (currentState.playbackRate >= 0.25 && currentState.playbackRate <= 4.0)
+                    ? currentState.playbackRate : 1.0;
+                double rawPos = CompensateTimelinePositionLocked(
+                    basePos, rawDur, lastUpdTicks, ageSec,
+                    currentState.isPlaying, rate, true, prevPlaying);
                 double dur = rawDur > 0.0 ? rawDur : currentState.durationSec;
                 int64_t effQpc = QpcNow();
                 double effPos = ResolveEffectiveTimelineLocked(
-                    currentState.title, currentState.artist, currentState.isPlaying,
+                    currentState.title, currentState.artist, currentState.isPlaying, rate,
                     rawPos, rawDur, dur, effQpc);
                 currentState.positionSec = effPos;
                 currentState.durationSec = dur;
@@ -277,6 +364,7 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
 
     void RefreshStateSync(int64_t myGen, bool fetchArt) {
         if (disposed) return;
+        bool wantArt = fetchArt || pendingArtFetch.load();
         winrt_wmc::GlobalSystemMediaTransportControlsSession session{nullptr};
         {
             std::lock_guard<std::mutex> lk(sessionMutex);
@@ -289,6 +377,10 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
                 hasSeekAnchor = false;
                 currentState = NotchMediaState{};
                 currentState.artVersion = ++artVersionCounter;
+                lastArtHash = 0;
+                lastArtSize = 0;
+                lastPausedTimelineTicks = 0;
+                pendingArtFetch.store(false);
             }
             NotifyUi();
             return;
@@ -302,48 +394,90 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
             std::string rawArtist = props ? winrt::to_string(props.Artist()) : "";
             std::string rawAlbum = props ? winrt::to_string(props.AlbumTitle()) : "";
 
-            bool needDecodeArt = false;
-            if (fetchArt && props && props.Thumbnail()) {
+            bool sameTrackNow = false;
+            bool hasExistingArt = false;
+            uint64_t prevHash = 0;
+            size_t prevSize = 0;
+            {
                 std::lock_guard<std::mutex> lk(stateMutex);
                 std::string candidateTitle = !rawTitle.empty() ? rawTitle : (currentState.hasSession ? currentState.title : "Media Aktif");
                 std::string candidateArtist = !rawArtist.empty() ? rawArtist : (currentState.hasSession ? currentState.artist : "");
-                bool sameTrackNow = currentState.hasSession &&
-                                    BuildTrackSig(candidateTitle, candidateArtist) == BuildTrackSig(currentState.title, currentState.artist);
-                needDecodeArt = !sameTrackNow || !currentState.artBgra || currentState.artBgra->empty();
+                sameTrackNow = currentState.hasSession &&
+                               BuildTrackSig(candidateTitle, candidateArtist) == BuildTrackSig(currentState.title, currentState.artist);
+                hasExistingArt = currentState.artBgra && !currentState.artBgra->empty();
+                prevHash = lastArtHash;
+                prevSize = lastArtSize;
+            }
+            if (!sameTrackNow || !hasExistingArt) {
+                wantArt = true;
             }
 
             int artW = 0, artH = 0;
             std::vector<uint8_t> decodedArt;
-            if (needDecodeArt && props && props.Thumbnail()) {
-                DecodeWicThumbnail(props.Thumbnail(), artW, artH, decodedArt);
-                if (disposed || refreshGen.load() != myGen) return;
+            uint64_t newArtHash = 0;
+            size_t newArtSize = 0;
+            bool reusedSameArt = false;
+
+            if (wantArt && props && props.Thumbnail()) {
+                std::vector<uint8_t> encodedBytes;
+                if (ReadThumbnailBytes(props.Thumbnail(), encodedBytes) && !encodedBytes.empty()) {
+                    if (disposed || refreshGen.load() != myGen) return;
+                    newArtHash = HashBytesFnv1a64(encodedBytes);
+                    newArtSize = encodedBytes.size();
+                    if (hasExistingArt && newArtHash == prevHash && newArtSize == prevSize) {
+                        reusedSameArt = true;
+                    } else {
+                        DecodeWicFromBytes(encodedBytes, artW, artH, decodedArt);
+                        if (disposed || refreshGen.load() != myGen) return;
+                    }
+                }
             }
 
             auto playback = session.GetPlaybackInfo();
             bool isPlaying = playback && playback.PlaybackStatus() == winrt_wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+            double playbackRate = ExtractPlaybackRate(playback);
 
-            double rawPos = 0.0, rawDur = 0.0;
+            double basePos = 0.0, rawDur = 0.0;
+            int64_t lastUpdTicks = 0;
+            double ageSec = 0.0;
             try {
                 auto tl = session.GetTimelineProperties();
                 if (tl) {
-                    rawPos = std::max(0.0, tl.Position().count() / 10000000.0);
+                    basePos = std::max(0.0, tl.Position().count() / 10000000.0);
                     rawDur = std::max(0.0, tl.EndTime().count() / 10000000.0);
+                    auto lastUpd = tl.LastUpdatedTime();
+                    lastUpdTicks = lastUpd.time_since_epoch().count();
+                    if (lastUpdTicks > 0) {
+                        ageSec = std::chrono::duration<double>(winrt::clock::now() - lastUpd).count();
+                    }
                 }
             } catch (...) {}
 
             std::string appId = winrt::to_string(session.SourceAppUserModelId());
 
+            bool scheduleDelayedArtRecheck = false;
+            std::string recheckTrackSig;
+            uint64_t recheckArtVer = 0;
+
             {
                 std::lock_guard<std::mutex> lk(stateMutex);
                 if (refreshGen.load() != myGen) return;
 
+                bool hadSession = currentState.hasSession;
+                bool prevPlaying = currentState.isPlaying;
                 std::string title = !rawTitle.empty() ? rawTitle : (currentState.hasSession ? currentState.title : "Media Aktif");
                 std::string artist = !rawArtist.empty() ? rawArtist : (currentState.hasSession ? currentState.artist : "");
                 bool sameTrack = currentState.hasSession && BuildTrackSig(title, artist) == BuildTrackSig(currentState.title, currentState.artist);
+                if (!sameTrack) {
+                    lastPausedTimelineTicks = 0;
+                }
+                double rawPos = CompensateTimelinePositionLocked(
+                    basePos, rawDur, lastUpdTicks, ageSec,
+                    isPlaying, playbackRate, hadSession && sameTrack, prevPlaying);
                 double dur = rawDur > 0.0 ? rawDur : (sameTrack ? currentState.durationSec : 0.0);
 
                 int64_t effQpc = QpcNow();
-                double effPos = ResolveEffectiveTimelineLocked(title, artist, isPlaying, rawPos, rawDur, dur, effQpc);
+                double effPos = ResolveEffectiveTimelineLocked(title, artist, isPlaying, playbackRate, rawPos, rawDur, dur, effQpc);
 
                 currentState.hasSession = true;
                 currentState.title = std::move(title);
@@ -351,27 +485,71 @@ struct MediaControlService::Impl : std::enable_shared_from_this<Impl> {
                 currentState.albumTitle = !rawAlbum.empty() ? std::move(rawAlbum) : (sameTrack ? currentState.albumTitle : "");
                 currentState.sourceAppId = std::move(appId);
                 currentState.isPlaying = isPlaying;
+                currentState.playbackRate = playbackRate;
                 currentState.positionSec = effPos;
                 currentState.durationSec = dur;
                 currentState.positionUpdatedQpc = effQpc;
+
                 if (!decodedArt.empty()) {
                     currentState.artWidth = artW;
                     currentState.artHeight = artH;
                     currentState.artBgra = std::make_shared<std::vector<uint8_t>>(std::move(decodedArt));
                     currentState.artVersion = ++artVersionCounter;
+                    lastArtHash = newArtHash;
+                    lastArtSize = newArtSize;
+                } else if (reusedSameArt) {
+                    // Keep existing decoded bitmap; if track just changed, browser SMTC may still hold previous song's cover
+                    if (!sameTrack) {
+                        scheduleDelayedArtRecheck = true;
+                        recheckTrackSig = BuildTrackSig(currentState.title, currentState.artist);
+                        recheckArtVer = currentState.artVersion;
+                    }
                 } else if (!sameTrack) {
                     currentState.artWidth = 0;
                     currentState.artHeight = 0;
                     currentState.artBgra.reset();
                     currentState.artVersion = ++artVersionCounter;
+                    lastArtHash = 0;
+                    lastArtSize = 0;
+                    scheduleDelayedArtRecheck = true;
+                    recheckTrackSig = BuildTrackSig(currentState.title, currentState.artist);
+                    recheckArtVer = currentState.artVersion;
+                }
+
+                if (wantArt && refreshGen.load() == myGen) {
+                    pendingArtFetch.store(false);
                 }
             }
             NotifyUi();
+
+            if (scheduleDelayedArtRecheck && !disposed) {
+                std::weak_ptr<Impl> weakSelf = shared_from_this();
+                std::thread([weakSelf, recheckTrackSig, recheckArtVer]() {
+                    for (int i = 0; i < 14; ++i) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                        auto self = weakSelf.lock();
+                        if (!self || self->disposed) return;
+                    }
+                    auto self = weakSelf.lock();
+                    if (!self || self->disposed) return;
+                    bool stillStale = false;
+                    {
+                        std::lock_guard<std::mutex> lk(self->stateMutex);
+                        stillStale = self->currentState.hasSession &&
+                                     self->currentState.artVersion == recheckArtVer &&
+                                     BuildTrackSig(self->currentState.title, self->currentState.artist) == recheckTrackSig;
+                    }
+                    if (stillStale) {
+                        self->RefreshStateAsync(true);
+                    }
+                }).detach();
+            }
         } catch (...) {}
     }
 
     void RefreshStateAsync(bool fetchArt) {
         if (disposed) return;
+        if (fetchArt) pendingArtFetch.store(true);
         int64_t gen = ++refreshGen;
         std::weak_ptr<Impl> weakSelf = shared_from_this();
         std::thread([weakSelf, gen, fetchArt]() {

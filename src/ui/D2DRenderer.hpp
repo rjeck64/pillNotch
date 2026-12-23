@@ -67,6 +67,7 @@ public:
 
     winrt::com_ptr<ID2D1Bitmap> CreateBitmapFromBgra(int width, int height, const uint8_t* bgra);
     winrt::com_ptr<ID2D1Bitmap> CreateBitmapFromHIcon(HICON hIcon);
+    winrt::com_ptr<ID2D1Bitmap> CreateBitmapFromFileSquare(const std::wstring& path, int targetDim = 96);
     bool BuildArcGeometry(float cx, float cy, float radius, float startDeg, float sweepDeg,
                           winrt::com_ptr<ID2D1PathGeometry>& outGeom);
     ID2D1SolidColorBrush* SolidBrush(const D2D1_COLOR_F& color, size_t slot = 0);
