@@ -1,4 +1,4 @@
-# PillNotch `v2.0.0` — Dynamic Island / Notch untuk Windows 10 & 11 (Native C++20)
+# PillNotch `v2.1.0` — Dynamic Island / Notch untuk Windows 10 & 11 (Native C++20)
 
 Aplikasi desktop ultra-ringan berbasis **Native C++20 + Win32 + Direct2D / DirectWrite** yang menghadirkan *Dynamic Island / notch* interaktif di bagian atas layar Windows 10/11 tanpa ketergantungan .NET Runtime atau WebView.
 
@@ -26,11 +26,11 @@ Untuk penggunaan normal, **cukup unduh dan jalankan 1 file `PillNotch.exe` saja*
   - **To-Do aktif**: kedua mata menyala **hijau**.
   - **Keduanya aktif**: mata **kiri hijau (To-Do)** dan **kanan biru (Notifikasi)**.
 - **Live Activity Timer / Stopwatch Penuh**: Saat Timer atau Stopwatch aktif, seluruh kapsul beralih menjadi *Live Activity* lengkap dengan *mini progress ring*, label mode/preset/`Lap #N`, angka besar rata kanan, dan garis progres tipis di bawahnya.
-- **Mini Media Player + Auto-Revert**: Menampilkan album art, lirik tersinkronisasi/judul lagu, equalizer 5-batang, serta indikator notifikasi & timer bila berjalan bersamaan; otomatis kembali ke mata maskot setelah musik dijeda.
-- **Anti-Bentrok Notification Peek & System OSD**: Banner notifikasi yang masuk saat OSD Volume/Brightness/Perangkat sedang tampil (atau sebaliknya) masuk antrean bergantian sehingga tidak saling memutus, dan hover ke banner akan menahan timer agar Anda sempat membaca atau menekan `×`.
+- **Mini Media Player Auto-Fit & Auto-Revert**: Lebar kapsul otomatis menyesuaikan panjang baris lirik tersinkronisasi/judul lagu secara presisi (tanpa terpotong `...`), menampilkan album art, equalizer 5-batang, serta indikator notifikasi & timer bila berjalan bersamaan; otomatis kembali ke mata maskot setelah musik dijeda.
+- **Notification Peek Interaktif & Anti-Bentrok**: Banner notifikasi tampil lebih mencolok dengan gradasi & rim warna khas aplikasi, *entrance pulse*, foto profil / thumbnail asli (termasuk `ms-appdata://` WhatsApp & aplikasi Store), serta countdown bar tipis di tepi bawah. Antrean otomatis mencegah bentrok dengan System OSD, dan hover ke banner akan menahan timer agar Anda sempat membaca atau menekan `×`.
 
 ### 2. 8 Modul Tab Interaktif
-1. **Musik & Lirik (`TabMusic`)**: Kontrol Windows SMTC (Spotify, Browser, VLC, dll.), *seek scrubber*, dan kolom lirik otomatis dengan dukungan sumber lirik Asia (KuGou & NetEase) sebagai fallback; klik baris lirik tersinkron untuk lompat waktu.
+1. **Musik & Lirik (`TabMusic`)**: Kontrol Windows SMTC dengan kompensasi `LastUpdatedTime` & `PlaybackRate`, *seek scrubber*, animasi spring buka-tutup kolom lirik, dan multi-sumber lirik tersinkronisasi (BetterLyrics Apple Music TTML, LRCLIB, Megalobiz, QQ Music, KuGou, NetEase) dengan pencocokan durasi ketat; klik baris lirik tersinkron untuk lompat waktu.
 2. **Perangkat & Baterai (`TabDevices`)**: Monitor baterai universal multi-transport untuk semua perangkat yang terhubung ke laptop:
    - **Laptop (`PC`)**, **Bluetooth Classic & BLE (`BT`)** (PnP `DEVPKEY_Bluetooth_Battery`, WinRT BLE GATT Battery Service `0x180F` multi-cell + fallback `Uncached`), **Standard HID Battery** (`Feature Report` & `Input Report` di semua koleksi HID termasuk `0x000C` dengan penggabungan `ContainerId`), **Dongle 2.4 GHz (`2.4G`)** (Royuan/Ajazz, Compx/Nordic, serta status aktif untuk headset/soundbar wireless), dan **Gamepad XInput (`PAD`)**.
    - Klasifikasi ikon otomatis via metadata Windows (`DEVPKEY_DeviceContainer_Category`), Bluetooth `ClassOfDevice`, dan koleksi HID — termasuk ikon **Keyboard**, **Mouse**, **Headset**, **Earbuds/TWS**, **Speaker/Soundbar**, **Gamepad**, dan **Laptop**.
@@ -43,9 +43,9 @@ Untuk penggunaan normal, **cukup unduh dan jalankan 1 file `PillNotch.exe` saja*
 5. **File Shelf / Shortcut Cepat (`TabShelf`)**: Simpan akses file, folder, aplikasi `.exe`, atau `.lnk`/`.url` via *drag & drop*, `+ File`, `+ Folder`, dan `Ctrl+V` (`%AppData%\PillNotch\shortcuts.json`).
 6. **Catatan Cepat (`TabNotes`)**: Canvas editor minimalis dengan scrollbar tipis Direct2D, auto-save (`%AppData%\PillNotch\notes.json`), indikator status tersimpan, Cari (`Ctrl+F`), Baru, Buka, Simpan, Word Wrap, dan Salin.
 7. **To-Do List (`TabTodo`)**: Input *inline* langsung di kapsul atas, centang selesai, edit cepat, dan pembersihan tugas selesai (`%AppData%\PillNotch\todos.json`).
-8. **Pusat Notifikasi (`TabNotifications`)**: Listener *real-time* via `UserNotificationListener` & `wpndatabase.db` + pengingat internal saat Timer selesai.
+8. **Pusat Notifikasi (`TabNotifications`)**: Listener *real-time* via `UserNotificationListener` & SQLite WAL-safe probe (`wpndatabase.db`) dengan deteksi pembaruan pesan, dukungan avatar/thumbnail toast, baca per-item, serta pengingat internal saat Timer selesai.
 
-### 3. Multi-Monitor, System OSD, Smart Auto-Hide & Optimasi Memori (`v2.0.0`)
+### 3. Multi-Monitor, System OSD, Smart Auto-Hide & Optimasi Memori (`v2.1.0`)
 - **Dukungan Multi-Monitor (Halaman Layar)**: Pindahkan notch ke monitor pilihan Anda, atau aktifkan mode **Ikuti Kursor** / **Ikuti Jendela Aktif**.
 - **Tema Obsidian Blue & Kustomisasi Gaya**: Preset warna **Obsidian Blue** (default), preview visual langsung di Pengaturan untuk tiap modul, serta pengaturan urutan tab.
 - **Pengambilalihan System OSD**: Volume/Mute, Brightness, Lock Key, Status Charger, dan Koneksi/Baterai Perangkat.
@@ -64,12 +64,12 @@ pillNotch/
 │   └── sparse/                   # AppxManifest & skrip opsional Sparse MSIX Identity
 ├── src/
 │   ├── main.cpp                  # Entry point Win32 + single-instance & --mem-probe
-│   ├── resources.rc              # Resource ikon, manifest & VS_VERSION_INFO (v2.0.0.0)
+│   ├── resources.rc              # Resource ikon, manifest & VS_VERSION_INFO (v2.1.0.0)
 │   ├── config/                   # AppVersion.hpp & NotchSettings (.hpp/.cpp)
 │   ├── core/                     # JsonLite parser/serializer & StringUtil.hpp
 │   ├── services/                 # DeviceBattery, HardwareMonitor, MediaControl, Lyrics, Notif, OSD, Tray, Persistence, Win32Helper
 │   └── ui/                       # D2DRenderer, VectorIcons, OwnedTextPopup, NotchWindow, NotchTabs, SettingsWindow
-├── app.manifest                  # Application manifest Windows 10/11 (v2.0.0.0)
+├── app.manifest                  # Application manifest Windows 10/11 (v2.1.0.0)
 ├── build_native.bat              # Skrip build CMake + Ninja (Release / Debug)
 ├── CMakeLists.txt                # Definisi target PillNotch C++20 (/MT, /LTCG, /OPT:REF)
 ├── .gitignore
